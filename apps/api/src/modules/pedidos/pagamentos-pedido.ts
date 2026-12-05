@@ -1,7 +1,4 @@
-import {
-  ModeloPagamentoPedido,
-  StatusPagamentoPedido,
-} from '@arcco/contratos';
+import { ModeloPagamentoPedido, StatusPagamentoPedido } from '@arcco/contratos';
 import { Prisma } from '@prisma/client';
 
 export type EntradaConversaoPagamento = {
@@ -45,7 +42,7 @@ function parcelasIguais(total: number, n: number): number[] {
 }
 
 /**
- * ECOL-17 §11.4 — monta linhas sem gravar.
+ * Monta linhas de pagamento sem gravar.
  * Pix / débito / crédito à vista (1x): RECEBIDO na conversão.
  * Sinal: RECEBIDO; restante/boletos: PREVISTO.
  * Soma ≠ total: avisada pelo chamador, não bloqueia.

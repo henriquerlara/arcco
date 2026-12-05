@@ -1,24 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PrismaClient, StatusNotaFiscal } from '@prisma/client';
-import { MotivoAjusteEstoque, PermissaoComercial, PerfilUsuario, TipoAuditoria } from '@arcco/contratos';
+import {
+  MotivoAjusteEstoque,
+  PermissaoComercial,
+  PerfilUsuario,
+  TipoAuditoria,
+} from '@arcco/contratos';
 import { PrismaClient as PlatformClient } from '../../database/generated/platform';
 import { AuditoriaService } from './auditoria.service';
 import { ProdutosService } from '../produtos/produtos.service';
 import { NotasFiscaisService } from '../fiscal/notas-fiscais.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
-
 /**
  * Banco local descartável. Não roda na suíte comum para não exigir Postgres.
- * ECOL_AUDIT=1 cria empresas de teste e apaga as linhas ao final.
+ * TESTE_AUDIT=1 cria empresas de teste e apaga as linhas ao final.
  */
-const ATIVO = process.env.ECOL_AUDIT === '1';
+const ATIVO = process.env.TESTE_AUDIT === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
-describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
+describe.skipIf(!ATIVO)('no banco', () => {
   const auditoria = new AuditoriaService(platform as never, operacional as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const produtos = new ProdutosService(operacional as never, auditoria, permissoes);
@@ -36,12 +39,10 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     {} as never,
     auditoria,
   );
-
-  let ecolumeId = '';
-  let padraoId = '';
+  let empresaPrincipalId = '';
+  let empresaSecundariaId = '';
   let usuarioId = '';
   let produtoId = '';
-
   afterAll(async () => {
     for (const empresaId of empresas) {
       await operacional.logAuditoria.deleteMany({ where: { empresaId } });
@@ -58,48 +59,70 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     await operacional.$disconnect();
     await platform.$disconnect();
   });
-
   it('prepara empresas descartáveis', async () => {
-    const ecolume = await platform.empresa.create({
+    const comercial = await platform.empresa.create({
       data: {
         nome: `AUD27 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const padrao = await platform.empresa.create({
       data: {
         nome: `PAD27 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, padrao.id);
-    ecolumeId = ecolume.id;
-    padraoId = padrao.id;
+    empresas.push(comercial.id, padrao.id);
+    empresaPrincipalId = comercial.id;
+    empresaSecundariaId = padrao.id;
     const usuario = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: 'ator',
-        email: `ecol27a.${sufixo}@teste.arcco.local`,
+        email: `teste27a.${sufixo}@teste.arcco.local`,
         senhaHash: 'nao-e-segredo-de-login',
         perfil: PerfilUsuario.VENDEDOR,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     usuarioId = usuario.id;
     const produto = await operacional.produto.create({
-      data: { empresaId: ecolumeId, nome: `Spot ${sufixo}`, precoVenda: 10, estoqueAtual: 4 },
+      data: {
+        empresaId: empresaPrincipalId,
+        nome: `Spot ${sufixo}`,
+        precoVenda: 10,
+        estoqueAtual: 4,
+      },
     });
     produtoId = produto.id;
   });
-
   it('preço, entrada e ajuste ficam no mesmo registro da empresa e do usuário', async () => {
-    await produtos.atualizar(ecolumeId, produtoId, { precoVenda: 18 }, usuarioId);
-    await produtos.entrada(ecolumeId, produtoId, { quantidade: 2 }, usuarioId);
+    await produtos.atualizar(empresaPrincipalId, produtoId, { precoVenda: 18 }, usuarioId);
+    await produtos.entrada(empresaPrincipalId, produtoId, { quantidade: 2 }, usuarioId);
     await produtos.ajuste(
-      ecolumeId,
+      empresaPrincipalId,
       produtoId,
       {
         saldoContado: 9,
@@ -109,9 +132,8 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       },
       { id: usuarioId, perfil: PerfilUsuario.PROPRIETARIO },
     );
-
     const logs = await operacional.logAuditoria.findMany({
-      where: { empresaId: ecolumeId },
+      where: { empresaId: empresaPrincipalId },
       orderBy: { criadoEm: 'asc' },
     });
     expect(logs.map((item) => item.tipo)).toEqual([
@@ -119,7 +141,9 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       TipoAuditoria.ENTRADA_ESTOQUE,
       TipoAuditoria.AJUSTE_ESTOQUE,
     ]);
-    expect(logs.every((item) => item.usuarioId === usuarioId && item.entidadeId === produtoId)).toBe(true);
+    expect(
+      logs.every((item) => item.usuarioId === usuarioId && item.entidadeId === produtoId),
+    ).toBe(true);
     const preco = logs[0];
     expect(preco.anterior).toMatchObject({ precoVenda: 10 });
     expect(preco.posterior).toMatchObject({ precoVenda: 18 });
@@ -127,14 +151,13 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     expect(logs[1].posterior).toMatchObject({ estoqueAtual: 6 });
     expect(logs[2].posterior).toMatchObject({ estoqueAtual: 9 });
   });
-
   it('falha de auditoria desfaz a alteração e não deixa log de sucesso', async () => {
     const antes = await operacional.produto.findFirstOrThrow({ where: { id: produtoId } });
     await expect(
       operacional.$transaction(async (tx) => {
         await tx.produto.update({ where: { id: produtoId }, data: { estoqueAtual: 80 } });
         await auditoria.registrar(tx, {
-          empresaId: ecolumeId,
+          empresaId: empresaPrincipalId,
           usuarioId,
           tipo: 'OUTRO' as TipoAuditoria,
           entidade: 'produto',
@@ -143,39 +166,57 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
         });
       }),
     ).rejects.toMatchObject({ codigo: 'AUDITORIA_DESCONHECIDA' });
-
     const depois = await operacional.produto.findFirstOrThrow({ where: { id: produtoId } });
     expect(depois.estoqueAtual).toBe(antes.estoqueAtual);
     const sucesso = await operacional.logAuditoria.count({
-      where: { empresaId: ecolumeId, posterior: { path: ['estoqueAtual'], equals: 80 } },
+      where: { empresaId: empresaPrincipalId, posterior: { path: ['estoqueAtual'], equals: 80 } },
     });
     expect(sucesso).toBe(0);
   });
-
   it('operação concluída permanece com o log', async () => {
     const produto = await operacional.produto.findFirstOrThrow({ where: { id: produtoId } });
     expect(produto.precoVenda).toBe(18);
     expect(produto.estoqueAtual).toBe(9);
-    const total = await operacional.logAuditoria.count({ where: { empresaId: ecolumeId, entidadeId: produtoId } });
+    const total = await operacional.logAuditoria.count({
+      where: { empresaId: empresaPrincipalId, entidadeId: produtoId },
+    });
     expect(total).toBe(3);
   });
-
-  it('a outra empresa não vê o log e a empresa sem flag não grava', async () => {
-    const alheio = await operacional.logAuditoria.findMany({ where: { empresaId: padraoId } });
+  it('cada empresa grava sua auditoria sem acessar a trilha de outra', async () => {
+    const alheio = await operacional.logAuditoria.findMany({
+      where: { empresaId: empresaSecundariaId },
+    });
     expect(alheio).toHaveLength(0);
     const produtoPadrao = await operacional.produto.create({
-      data: { empresaId: padraoId, nome: `Legado ${sufixo}`, precoVenda: 5, estoqueAtual: 1 },
+      data: {
+        empresaId: empresaSecundariaId,
+        nome: `Legado ${sufixo}`,
+        precoVenda: 5,
+        estoqueAtual: 1,
+      },
     });
-    await produtos.entrada(padraoId, produtoPadrao.id, { quantidade: 3 }, usuarioId);
-    const atualizado = await operacional.produto.findFirstOrThrow({ where: { id: produtoPadrao.id } });
+    await produtos.entrada(
+      empresaSecundariaId,
+      produtoPadrao.id,
+      { quantidade: 3, precoUnitarioCusto: 5, custoReferenciaSaldo: 5 },
+      usuarioId,
+    );
+    const atualizado = await operacional.produto.findFirstOrThrow({
+      where: { id: produtoPadrao.id },
+    });
     expect(atualizado.estoqueAtual).toBe(4);
-    expect(await operacional.logAuditoria.count({ where: { empresaId: padraoId } })).toBe(0);
-    expect(await operacional.logAuditoria.count({ where: { entidadeId: produtoId, empresaId: padraoId } })).toBe(0);
+    expect(
+      await operacional.logAuditoria.count({ where: { empresaId: empresaSecundariaId } }),
+    ).toBe(1);
+    expect(
+      await operacional.logAuditoria.count({
+        where: { entidadeId: produtoId, empresaId: empresaSecundariaId },
+      }),
+    ).toBe(0);
   });
-
   it('não grava senha, token nem certificado', async () => {
     await auditoria.registrar(operacional, {
-      empresaId: ecolumeId,
+      empresaId: empresaPrincipalId,
       usuarioId,
       tipo: TipoAuditoria.ALTERACAO_PRECO,
       entidade: 'produto',
@@ -189,7 +230,7 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       },
     });
     const ultimo = await operacional.logAuditoria.findFirst({
-      where: { empresaId: ecolumeId, tipo: TipoAuditoria.ALTERACAO_PRECO },
+      where: { empresaId: empresaPrincipalId, tipo: TipoAuditoria.ALTERACAO_PRECO },
       orderBy: { criadoEm: 'desc' },
     });
     const texto = JSON.stringify(ultimo);
@@ -199,14 +240,13 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     expect(texto).not.toContain('a1.pfx');
     expect(ultimo?.posterior).toMatchObject({ precoVenda: 18 });
   });
-
   it('saída de estoque, emissão, cancelamento e permissão usam a mesma trilha', async () => {
     const etapa = await operacional.etapaFunil.create({
-      data: { empresaId: ecolumeId, nome: 'Aberto', ordem: 1, tipo: 'ABERTA' },
+      data: { empresaId: empresaPrincipalId, nome: 'Aberto', ordem: 1, tipo: 'ABERTA' },
     });
     const contato = await operacional.contato.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: 'Cliente',
         telefone: '11988880000',
         telefoneNormalizado: `55${sufixo}80000`,
@@ -214,7 +254,7 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     });
     const oportunidade = await operacional.oportunidade.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         codigo: `OP-${sufixo}`,
         titulo: 'Negocio',
         contatoId: contato.id,
@@ -223,7 +263,7 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     });
     const orcamento = await operacional.orcamento.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         oportunidadeId: oportunidade.id,
         numero: `ORC-${sufixo}`,
         itens: {
@@ -238,18 +278,18 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       },
     });
     await operacional.$transaction((tx) =>
-      produtos.baixarPorOrcamento(tx, ecolumeId, orcamento.id, oportunidade.id, usuarioId),
+      produtos.baixarPorOrcamento(tx, empresaPrincipalId, orcamento.id, oportunidade.id, usuarioId),
     );
     const nota = await operacional.notaFiscal.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         orcamentoId: orcamento.id,
         oportunidadeId: oportunidade.id,
         status: StatusNotaFiscal.PROCESSANDO,
         refFocus: `ref-${sufixo}`,
       },
     });
-    await notas.sincronizar(ecolumeId, nota.id, usuarioId);
+    await notas.sincronizar(empresaPrincipalId, nota.id, usuarioId);
     const focusCancelado = new NotasFiscaisService(
       operacional as never,
       {
@@ -264,13 +304,16 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       {} as never,
       auditoria,
     );
-    await focusCancelado.sincronizar(ecolumeId, nota.id, usuarioId);
-
-    await permissoes.conceder(ecolumeId, usuarioId, [PermissaoComercial.VER_CUSTOS], usuarioId);
-
+    await focusCancelado.sincronizar(empresaPrincipalId, nota.id, usuarioId);
+    await permissoes.conceder(
+      empresaPrincipalId,
+      usuarioId,
+      [PermissaoComercial.VER_CUSTOS],
+      usuarioId,
+    );
     const tipos = (
       await operacional.logAuditoria.findMany({
-        where: { empresaId: ecolumeId },
+        where: { empresaId: empresaPrincipalId },
         orderBy: { criadoEm: 'asc' },
       })
     ).map((item) => item.tipo);
@@ -278,9 +321,8 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
     expect(tipos).toContain(TipoAuditoria.EMISSAO_NF);
     expect(tipos).toContain(TipoAuditoria.CANCELAMENTO_NF);
     expect(tipos).not.toContain(TipoAuditoria.ALTERACAO_PERMISSAO);
-
     const permissao = await platform.logAuditoria.findMany({
-      where: { empresaId: ecolumeId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
+      where: { empresaId: empresaPrincipalId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
     });
     expect(permissao).toHaveLength(1);
     expect(permissao[0]).toMatchObject({
@@ -288,61 +330,87 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       entidade: 'usuario',
       entidadeId: usuarioId,
     });
-    expect(permissao[0].posterior).toMatchObject({ chaves: [PermissaoComercial.VER_CUSTOS] });
-
+    expect(permissao[0].posterior).toMatchObject({
+      chaves: [PermissaoComercial.ABA_NEGOCIOS, PermissaoComercial.VER_CUSTOS],
+    });
     const daOutra = await platform.logAuditoria.findMany({
-      where: { empresaId: padraoId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
+      where: { empresaId: empresaSecundariaId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
     });
     expect(daOutra).toHaveLength(0);
   });
-
   it('repetir a mesma concessão não grava outro log nem outra chave', async () => {
-    await permissoes.conceder(ecolumeId, usuarioId, [PermissaoComercial.VER_CUSTOS], usuarioId);
+    await permissoes.conceder(
+      empresaPrincipalId,
+      usuarioId,
+      [PermissaoComercial.VER_CUSTOS],
+      usuarioId,
+    );
     const chaves = await platform.concessaoPermissao.findMany({
       where: { usuarioId, chave: PermissaoComercial.VER_CUSTOS },
     });
     const logs = await platform.logAuditoria.findMany({
-      where: { empresaId: ecolumeId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
+      where: { empresaId: empresaPrincipalId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
     });
     expect(chaves).toHaveLength(1);
     expect(logs).toHaveLength(1);
   });
-
   it('falha da operação principal não grava log de permissão', async () => {
-    const antes = await platform.logAuditoria.count({ where: { empresaId: ecolumeId } });
+    const antes = await platform.logAuditoria.count({ where: { empresaId: empresaPrincipalId } });
     await expect(
-      permissoes.conceder(padraoId, usuarioId, [PermissaoComercial.VER_CUSTOS], usuarioId),
+      permissoes.conceder(
+        empresaSecundariaId,
+        usuarioId,
+        [PermissaoComercial.VER_CUSTOS],
+        usuarioId,
+      ),
     ).rejects.toMatchObject({ codigo: 'USUARIO_NAO_ENCONTRADO' });
-    expect(await platform.logAuditoria.count({ where: { empresaId: ecolumeId } })).toBe(antes);
-    expect(await platform.logAuditoria.count({ where: { empresaId: padraoId } })).toBe(0);
+    expect(await platform.logAuditoria.count({ where: { empresaId: empresaPrincipalId } })).toBe(
+      antes,
+    );
+    expect(await platform.logAuditoria.count({ where: { empresaId: empresaSecundariaId } })).toBe(
+      0,
+    );
   });
-
-  it('empresa sem flag grava a chave e não grava auditoria', async () => {
+  it('segunda empresa registra a auditoria da concessão de permissões', async () => {
     const usuarioPadrao = await platform.usuario.create({
       data: {
-        empresaId: padraoId,
+        empresaId: empresaSecundariaId,
         nome: 'legado',
-        email: `ecol27a.padrao.${sufixo}@teste.arcco.local`,
+        email: `teste27a.padrao.${sufixo}@teste.arcco.local`,
         senhaHash: 'nao-e-segredo-de-login',
         perfil: PerfilUsuario.VENDEDOR,
+        concessoes: { create: { empresaId: empresaSecundariaId, chave: 'ABA_NEGOCIOS' } },
       },
     });
-    await permissoes.conceder(padraoId, usuarioPadrao.id, [PermissaoComercial.VER_CUSTOS], usuarioPadrao.id);
+    await permissoes.conceder(
+      empresaSecundariaId,
+      usuarioPadrao.id,
+      [PermissaoComercial.VER_CUSTOS],
+      usuarioPadrao.id,
+    );
     const chave = await platform.concessaoPermissao.findFirst({
       where: { usuarioId: usuarioPadrao.id, chave: PermissaoComercial.VER_CUSTOS },
     });
-    expect(chave?.empresaId).toBe(padraoId);
-    expect(await platform.logAuditoria.count({ where: { empresaId: padraoId } })).toBe(0);
-    expect(await operacional.logAuditoria.count({ where: { empresaId: padraoId } })).toBe(0);
+    expect(chave?.empresaId).toBe(empresaSecundariaId);
+    expect(await platform.logAuditoria.count({ where: { empresaId: empresaSecundariaId } })).toBe(
+      1,
+    );
+    expect(
+      await operacional.logAuditoria.count({ where: { empresaId: empresaSecundariaId } }),
+    ).toBe(1);
   });
-
   it('falha ao gravar o log desfaz a concessão na mesma transação', async () => {
     const original = auditoria.registrarPermissao.bind(auditoria);
     auditoria.registrarPermissao = async () => {
       throw new Error('falha de auditoria');
     };
     await expect(
-      permissoes.conceder(ecolumeId, usuarioId, [PermissaoComercial.VER_FATURAMENTO], usuarioId),
+      permissoes.conceder(
+        empresaPrincipalId,
+        usuarioId,
+        [PermissaoComercial.VER_FATURAMENTO],
+        usuarioId,
+      ),
     ).rejects.toThrow('falha de auditoria');
     auditoria.registrarPermissao = original;
     expect(
@@ -351,21 +419,19 @@ describe.skipIf(!ATIVO)('ECOL-27a no banco', () => {
       }),
     ).toBeNull();
     const logs = await platform.logAuditoria.findMany({
-      where: { empresaId: ecolumeId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
+      where: { empresaId: empresaPrincipalId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
     });
     expect(logs).toHaveLength(1);
     expect(JSON.stringify(logs)).not.toContain(PermissaoComercial.VER_FATURAMENTO);
   });
-
   it('o log de permissão continua depois de uma nova conexão', async () => {
     const outra = new PlatformClient();
     const linha = await outra.logAuditoria.findFirst({
-      where: { empresaId: ecolumeId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
+      where: { empresaId: empresaPrincipalId, tipo: TipoAuditoria.ALTERACAO_PERMISSAO },
     });
     expect(linha?.entidadeId).toBe(usuarioId);
     await outra.$disconnect();
   });
-
   it('usuário comum não altera nem apaga o log pela aplicação', () => {
     expect(() => auditoria.alterar()).toThrow(/nao pode ser alterado/);
     expect(() => auditoria.excluir()).toThrow(/nao pode ser excluido/);

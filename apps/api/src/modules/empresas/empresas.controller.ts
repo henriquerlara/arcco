@@ -42,7 +42,7 @@ export class EmpresasController {
     return this.servico.atualizarOnboarding(empresaId, dto);
   }
 
-  /** ECOL-02 */
+  /** */
   @Get('parametros-comerciais')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR)
   parametros(@EmpresaAtual() empresaId: string) {

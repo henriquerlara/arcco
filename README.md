@@ -174,8 +174,9 @@ Descrição das variáveis (validadas por Zod em `apps/api/src/config/env.ts`):
 | `STORAGE_PROVIDER` | não | `local` | `local` \| `r2` |
 | `LOCAL_STORAGE_PATH` | não | `./storage` | Diretório de arquivos no modo local |
 | `R2_ENDPOINT` / `R2_REGION` / `R2_BUCKET` / `R2_ACCESS_KEY` / `R2_SECRET_KEY` | não | `` / `auto` / `` / `` / `` | Credenciais do Cloudflare R2 |
-| `OTEL_SERVICE_NAME` | não | `arcco-api` | Nome do serviço na telemetria |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | não | `` | Endpoint OTLP; vazio = telemetria desligada |
+| `OTEL_SERVICE_NAME` | não | `arcco-api` | Nome do serviço no Grafana |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | não | `` | Base OTLP (Grafana Cloud `…/otlp`); vazio = off |
+| `OTEL_EXPORTER_OTLP_HEADERS` | não | `` | Auth OTLP, ex. `Authorization=Basic%20…` |
 | `VITE_API_URL` | não (web) | `http://localhost:3000` | URL da API consumida pelo frontend |
 | `VITE_APP_NAME` | não (web) | `ARCCO` | Nome exibido no app |
 
@@ -264,9 +265,21 @@ Com `STORAGE_PROVIDER=r2`, os uploads vão para o bucket configurado via AWS SDK
 
 Com `AI_PROVIDER=openai` e `OPENAI_API_KEY` definido, a classificação de intenção do chatbot usa o modelo `OPENAI_MODEL` (padrão `gpt-4o-mini`). Com `AI_PROVIDER=rules` (padrão), tudo funciona offline usando regras/expressões regulares — sem custo e determinístico.
 
-### OpenTelemetry (observabilidade)
+### OpenTelemetry → Grafana Cloud (observabilidade)
 
-A telemetria é inicializada em `apps/api/src/main.ts` antes do bootstrap. Defina `OTEL_EXPORTER_OTLP_ENDPOINT` (e opcionalmente `OTEL_SERVICE_NAME`) para exportar traces/métricas via OTLP. Se o endpoint estiver vazio, a telemetria fica desativada.
+Traces e métricas da API **não** vão para o Postgres. Com endpoint configurado, exportam via OTLP para o **Grafana Cloud Free** (ou outro collector OTLP).
+
+1. Crie a conta free: [Grafana Cloud](https://grafana.com/auth/sign-up/create-user/?cta=free)
+2. Em **Connections → OpenTelemetry**, copie o **OTLP Endpoint** e o header **Authorization**
+3. No `.env` da API:
+
+```bash
+OTEL_SERVICE_NAME=arcco-api
+OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp-gateway-PROD-REGION.grafana.net/otlp
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20SEU_TOKEN_BASE64
+```
+
+Vazio = telemetria desligada. A tela **Configurações → Auditoria** continua no banco: é trilha comercial (preço, estoque, NF, permissões), não telemetria.
 
 ---
 
@@ -330,7 +343,7 @@ O seed também cria usuários vendedor e atendente para cada empresa (ex.: `vend
 
 ## Limitações do MVP
 
-- **Chatbot Ecolume v8:** máquina de estados cobre menu (Vendas, Financeiro, S.A.C, Entrega, Outros), coleta completa por ramificação e transferência com resumo. O bot não informa preços nem prazos; a única personalização é o texto da pergunta de materiais/projeto no orçamento.
+- **Chatbot comercial:** máquina de estados cobre menu (Vendas, Financeiro, S.A.C, Entrega, Outros), coleta completa por ramificação e transferência com resumo. O bot não informa preços nem prazos; a única personalização é o texto da pergunta de materiais/projeto no orçamento.
 - **Sem envio de mídia pelo bot:** o processamento trata mensagens de **texto**; anexos/mídia recebidos não são interpretados.
 - **Sem tempo real (WebSocket):** o inbox usa polling via TanStack Query; não há push por socket.
 - **OpenAI limitado à classificação de intenção** (não gera respostas livres).
@@ -462,3 +475,58 @@ pnpm --filter @arcco/web preview
 ---
 
 _ARCCO — Inteligência Comercial._
+
+
+## Módulos da empresa e permissões da equipe
+
+O operador ARCCO define os módulos em `/plataforma`. Esse console tem autenticação
+própria: configure na API `PLATFORM_OPERATOR_EMAILS` (e-mails separados por vírgula)
+e `PLATFORM_OPERATOR_SECRET` (senha master aleatória de pelo menos 32 caracteres).
+Acesse com um e-mail autorizado e esse segredo. Nenhum `Usuario` de empresa é
+operador por causa do perfil; o login comercial não dá acesso ao console. As duas
+variáveis ficam somente no servidor, sem prefixo `VITE_`. Sem elas, o login de
+operador fica desabilitado. Não reutilize os segredos JWT comerciais.
+
+A sessão de operador dura quatro horas, em cookie HttpOnly próprio. Remover o e-mail
+da allowlist ou trocar o segredo invalida a sessão; é necessário reiniciar a API
+após alterar o ambiente. Em produção, use HTTPS e configure `FRONTEND_URL` com a
+origem exata do frontend: mutações do console verificam origem e exigem JSON.
+O v1 usa senha compartilhada entre operadores, sem MFA nem cadastro de operadores.
+O log `ALTERACAO_MODULOS` identifica empresa, e-mail do operador e módulos antes/depois.
+
+Aplique a migração do banco plataforma antes de iniciar a API:
+`pnpm --filter @arcco/api exec prisma migrate deploy --schema prisma/platform/schema.prisma`
+e gere o client com `pnpm --filter @arcco/api exec prisma generate --schema prisma/platform/schema.prisma`.
+A migração preserva Fiscal ligado nas empresas comerciais existentes; novas empresas
+(inclusive o seed) começam com Fiscal e WhatsApp desligados. Agenda, Clientes,
+Parceiros, Estoque e Configurações avançadas começam ligados. Negócios, orçamentos
+e pedidos estão sempre ligados e não possuem switch desligável.
+
+Proprietário e gestor distribuem permissões da equipe somente dentro dos módulos
+ligados. Proprietário tem todo esse teto; usuários sem concessões mantêm o acesso
+legado a esse teto. Concessões antigas de módulos desligados são ignoradas, sem
+apagá-las. Conjuntos desatualizados precisam ser salvos com as permissões disponíveis
+antes de serem aplicados, para evitar que um conjunto vazio amplie o acesso legado.
+Custos e alteração de preço continuam disponíveis no teto do orçamento avulso mesmo
+sem Estoque; o RBAC individual continua controlando essas ações.
+
+A API consulta os módulos atuais a cada requisição. Sessões comerciais já abertas
+atualizam menus ao recarregar/entrar novamente; uma tela antiga não contorna o 403.
+Desligar módulo não apaga documentos nem obrigações anteriores. Pedidos novos sem
+Fiscal não exigem NF-e no checklist; pedidos anteriores preservam suas exigências.
+Orçamentos com produtos ou parceiros de módulos desativados não podem gerar novas
+movimentações ou comissões até a situação ser resolvida. WhatsApp continua oculto
+no comercial mesmo se ligado pelo operador; este trabalho não reabre o produto.
+
+
+## Produto comercial único
+
+O ARCCO tem um único fluxo para todas as empresas: negócios → orçamentos → pedidos →
+pós-venda → documentos fiscais. Não há seletor de versão ou implantação por cliente.
+Os módulos habilitados pelo operador e as permissões da equipe controlam o acesso.
+O segmento da empresa orienta os dados iniciais do cadastro, sem trocar regras ou telas.
+
+A migração de unificação remove o seletor antigo do JSON de configurações e o
+discriminador de produto. Instalações que ainda tenham contas de outro produto
+devem separá-las antes da atualização; a migração interrompe sem convertê-las.
+A suspensão de empresas continua controlada por `ativa`.

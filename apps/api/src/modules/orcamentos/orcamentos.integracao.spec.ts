@@ -19,27 +19,19 @@ import { PermissoesService } from '../permissoes/permissoes.service';
 import { ProdutosService } from '../produtos/produtos.service';
 import { OportunidadesService } from '../oportunidades/oportunidades.service';
 import { OrcamentosService } from './orcamentos.service';
-
 const ATIVO =
-  process.env.ECOL_ORCAMENTO === '1' ||
-  process.env.ECOL_NEGOCIO === '1' ||
-  process.env.ECOL_PRODUTO === '1';
-
+  process.env.TESTE_ORCAMENTO === '1' ||
+  process.env.TESTE_NEGOCIO === '1' ||
+  process.env.TESTE_PRODUTO === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
-describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
+describe.skipIf(!ATIVO)('no banco', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const campos = new CamposPersonalizadosService(operacional as never);
-  const contatos = new ContatosService(
-    operacional as never,
-    platform as never,
-    campos,
-    permissoes,
-  );
+  const contatos = new ContatosService(operacional as never, platform as never, campos, permissoes);
   const eventos = new EventosService(operacional as never);
   const produtos = new ProdutosService(operacional as never, auditoria, permissoes);
   const negocios = new OportunidadesService(
@@ -59,47 +51,71 @@ describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
     permissoes,
     {} as never,
   );
-
-  let ecolumeId = '';
-  let padraoId = '';
+  let empresaPrincipalId = '';
+  let empresaSecundariaId = '';
   let usuarioId = '';
   let clienteId = '';
-  let oppEcolume = '';
-  let oppLegado = '';
-
+  let oppComercial = '';
+  let oppSecundaria = '';
   beforeAll(async () => {
-    const ecolume = await platform.empresa.create({
+    const comercial = await platform.empresa.create({
       data: {
         nome: `ORC12 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const padrao = await platform.empresa.create({
       data: {
         nome: `ORC12P ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, padrao.id);
-    ecolumeId = ecolume.id;
-    padraoId = padrao.id;
-
+    empresas.push(comercial.id, padrao.id);
+    empresaPrincipalId = comercial.id;
+    empresaSecundariaId = padrao.id;
     const user = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: `User ${sufixo}`,
         email: `orc12-${sufixo}@teste.local`,
         senhaHash: 'x',
         perfil: PerfilUsuario.PROPRIETARIO,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     usuarioId = user.id;
-
-    for (const empresaId of [ecolumeId, padraoId]) {
+    const userSecundario = await platform.usuario.create({
+      data: {
+        empresaId: empresaSecundariaId,
+        nome: 'Responsável da segunda empresa',
+        email: `orc12-secundario-${sufixo}@teste.local`,
+        senhaHash: 'x',
+        perfil: PerfilUsuario.PROPRIETARIO,
+      },
+    });
+    for (const empresaId of [empresaPrincipalId, empresaSecundariaId]) {
       const existe = await operacional.etapaFunil.findFirst({
         where: { empresaId, chaveSistema: ChaveEtapaSistema.NOVO_CONTATO },
       });
@@ -117,14 +133,13 @@ describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
       }
       const cliente = await contatos.criar(empresaId, {
         nome: `Cliente ${sufixo} ${empresaId.slice(0, 4)}`,
-        telefone: empresaId === ecolumeId ? '11970002001' : '11970002002',
+        telefone: empresaId === empresaPrincipalId ? '11970002001' : '11970002002',
         natureza: NaturezaPessoa.PF,
         tipo: TipoContato.OUTRO,
         dadosPersonalizados: {},
       });
-      if (empresaId === ecolumeId) clienteId = cliente.id as string;
-
-      if (empresaId === ecolumeId) {
+      if (empresaId === empresaPrincipalId) clienteId = cliente.id as string;
+      if (empresaId === empresaPrincipalId) {
         const neg = await negocios.criar(
           empresaId,
           {
@@ -137,22 +152,24 @@ describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
           },
           { usuarioId },
         );
-        oppEcolume = neg.id as string;
+        oppComercial = neg.id as string;
       } else {
         const op = await negocios.criar(
           empresaId,
           {
             contatoId: cliente.id as string,
+            origemNegocio: OrigemNegocio.CLIENTE_DIRETO,
+            responsavelId: userSecundario.id,
+            titulo: 'Cliente — Projeto',
             prioridade: PrioridadeOportunidade.MEDIA,
             dadosPersonalizados: {},
           },
-          { usuarioId },
+          { usuarioId: userSecundario.id },
         );
-        oppLegado = op.id as string;
+        oppSecundaria = op.id as string;
       }
     }
-  }, 120_000);
-
+  }, 120000);
   afterAll(async () => {
     for (const empresaId of empresas) {
       await operacional.itemOrcamento.deleteMany({
@@ -170,17 +187,16 @@ describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 120_000);
-
+  }, 120000);
   it('sequência ORC concorrente, vários no negócio, trava e duplicação', async () => {
     const [o1, o2] = await Promise.all([
-      orcamentos.criar(ecolumeId, usuarioId, {
-        oportunidadeId: oppEcolume,
+      orcamentos.criar(empresaPrincipalId, usuarioId, {
+        oportunidadeId: oppComercial,
         descontoValor: 0,
         itens: [{ nome: 'A', quantidade: 1, precoUnitario: 10, unidade: 'un' }],
       }),
-      orcamentos.criar(ecolumeId, usuarioId, {
-        oportunidadeId: oppEcolume,
+      orcamentos.criar(empresaPrincipalId, usuarioId, {
+        oportunidadeId: oppComercial,
         descontoValor: 0,
         itens: [{ nome: 'B', quantidade: 1, precoUnitario: 20, unidade: 'un' }],
       }),
@@ -190,34 +206,29 @@ describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
     expect(numeros[1]).toMatch(/^ORC-\d{4}$/);
     expect(numeros[0]).not.toBe(numeros[1]);
     expect(numeros[0]).not.toMatch(/-v/);
-
-    const lista = await orcamentos.listarPorOportunidade(ecolumeId, oppEcolume);
+    const lista = await orcamentos.listarPorOportunidade(empresaPrincipalId, oppComercial);
     expect(lista.length).toBeGreaterThanOrEqual(2);
-
-    const enviado = await orcamentos.marcarEnviado(ecolumeId, o1.id);
+    const enviado = await orcamentos.marcarEnviado(empresaPrincipalId, o1.id);
     expect(enviado.status).toBe(StatusOrcamento.ENVIADO);
     expect(enviado.enviadoEm).toBeTruthy();
-
     // Único endpoint de mutação comercial é PATCH /orcamentos/:id → atualizar (sem rotas de itens).
     await expect(
-      orcamentos.atualizar(ecolumeId, o1.id, {
+      orcamentos.atualizar(empresaPrincipalId, o1.id, {
         descontoValor: 99,
         observacoes: 'hack',
         itens: [{ nome: 'Hack', quantidade: 9, precoUnitario: 1, unidade: 'un', desconto: 3 }],
       }),
     ).rejects.toMatchObject({ codigo: 'ORCAMENTO_BLOQUEADO' });
     await expect(
-      orcamentos.atualizar(ecolumeId, o1.id, { descontoValor: 1 }),
+      orcamentos.atualizar(empresaPrincipalId, o1.id, { descontoValor: 1 }),
     ).rejects.toMatchObject({ codigo: 'ORCAMENTO_BLOQUEADO' });
-    await expect(
-      orcamentos.marcarEnviado(ecolumeId, o1.id),
-    ).rejects.toMatchObject({ codigo: 'ORCAMENTO_NAO_ENVIAVEL' });
-
-    const originalAntes = await orcamentos.obter(ecolumeId, o1.id);
+    await expect(orcamentos.marcarEnviado(empresaPrincipalId, o1.id)).rejects.toMatchObject({
+      codigo: 'ORCAMENTO_NAO_ENVIAVEL',
+    });
+    const originalAntes = await orcamentos.obter(empresaPrincipalId, o1.id);
     expect(originalAntes.itens[0]?.nome).toBe('A');
     expect(originalAntes.descontoValor).toBe(0);
-
-    const copia = await orcamentos.duplicar(ecolumeId, usuarioId, o1.id);
+    const copia = await orcamentos.duplicar(empresaPrincipalId, usuarioId, o1.id);
     expect(copia.id).not.toBe(o1.id);
     expect(copia.numero).toMatch(/^ORC-\d{4}$/);
     expect(copia.numero).not.toBe(o1.numero);
@@ -229,26 +240,22 @@ describe.skipIf(!ATIVO)('ECOL-12 no banco', () => {
     expect(copia.itens[0]?.quantidade).toBe(originalAntes.itens[0]?.quantidade);
     expect(copia.itens[0]?.precoUnitario).toBe(originalAntes.itens[0]?.precoUnitario);
     expect(copia.itens[0]?.id).not.toBe(originalAntes.itens[0]?.id);
-
-    const originalDepois = await orcamentos.obter(ecolumeId, o1.id);
+    const originalDepois = await orcamentos.obter(empresaPrincipalId, o1.id);
     expect(originalDepois.status).toBe(StatusOrcamento.ENVIADO);
     expect(originalDepois.total).toBe(originalAntes.total);
     expect(originalDepois.itens.map((i) => i.nome)).toEqual(originalAntes.itens.map((i) => i.nome));
-
-    await orcamentos.marcarEnviado(ecolumeId, copia.id);
-    const a = await orcamentos.obter(ecolumeId, o1.id);
+    await orcamentos.marcarEnviado(empresaPrincipalId, copia.id);
+    const a = await orcamentos.obter(empresaPrincipalId, o1.id);
     expect(a.status).toBe(StatusOrcamento.SUBSTITUIDO);
-  }, 60_000);
-
-  it('legado ORC-n-vN e isolamento entre empresas', async () => {
-    const legado = await orcamentos.criar(padraoId, usuarioId, {
-      oportunidadeId: oppLegado,
+  }, 60000);
+  it('numeração padrão e isolamento entre empresas', async () => {
+    const legado = await orcamentos.criar(empresaSecundariaId, usuarioId, {
+      oportunidadeId: oppSecundaria,
       descontoValor: 0,
       itens: [{ nome: 'Legado', quantidade: 1, precoUnitario: 5, unidade: 'un' }],
     });
-    expect(legado.numero).toMatch(/^ORC-\d{4}-v\d+$/);
-
-    await expect(orcamentos.obter(ecolumeId, legado.id)).rejects.toMatchObject({
+    expect(legado.numero).toMatch(/^ORC-\d{4}$/);
+    await expect(orcamentos.obter(empresaPrincipalId, legado.id)).rejects.toMatchObject({
       codigo: 'ORCAMENTO_NAO_ENCONTRADO',
     });
     expect(clienteId).toBeTruthy();

@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { BadgeCheck, Loader2, Plug, RefreshCw, ShieldAlert } from 'lucide-vue-next';
+import { BadgeCheck, ChevronDown, Loader2, Plug, RefreshCw, ShieldAlert } from 'lucide-vue-next';
 import Button from '@/components/ui/Button.vue';
 import Badge from '@/components/ui/Badge.vue';
 import { useMetaWhatsApp } from './useMetaWhatsApp';
 import type { MetaWhatsAppUiState } from './metaWhatsApp.types';
-
 const {
   uiState,
   mensagem,
@@ -17,7 +16,6 @@ const {
   prepararSdk,
   reiniciar,
 } = useMetaWhatsApp();
-
 const rotuloEstado: Record<MetaWhatsAppUiState, string> = {
   idle: 'Aguardando',
   loading_sdk: 'Carregando SDK',
@@ -28,7 +26,6 @@ const rotuloEstado: Record<MetaWhatsAppUiState, string> = {
   cancelled: 'Cancelado',
   error: 'Erro',
 };
-
 const varianteBadge = computed(() => {
   switch (uiState.value) {
     case 'success':
@@ -45,16 +42,13 @@ const varianteBadge = computed(() => {
       return 'neutro' as const;
   }
 });
-
 const carregandoAcao = computed(
   () =>
     uiState.value === 'loading_sdk' ||
     uiState.value === 'opening_meta' ||
     uiState.value === 'onboarding',
 );
-
 const debugVisivel = computed(() => import.meta.env.DEV);
-
 const debugSeguro = computed(() => {
   const s = sessao.value;
   return {
@@ -66,9 +60,7 @@ const debugSeguro = computed(() => {
     exchangePayload: s.exchangePayload
       ? {
           ...s.exchangePayload,
-          code: s.exchangePayload.code
-            ? `${s.exchangePayload.code.slice(0, 8)}…`
-            : undefined,
+          code: s.exchangePayload.code ? `${s.exchangePayload.code.slice(0, 8)}…` : undefined,
         }
       : null,
     loginStatus: s.rawLoginResponse?.status ?? null,
@@ -78,7 +70,9 @@ const debugSeguro = computed(() => {
 
 <template>
   <div class="space-y-4">
-    <div class="flex items-start justify-between gap-3 rounded-md border border-borda bg-marfim/40 p-3">
+    <div
+      class="flex items-start justify-between gap-3 rounded-md border border-borda bg-marfim/40 p-3"
+    >
       <div class="min-w-0">
         <p class="text-sm font-medium text-texto">Meta WhatsApp Cloud API</p>
         <p class="mt-0.5 text-xs text-texto-secundario">
@@ -92,7 +86,9 @@ const debugSeguro = computed(() => {
 
     <p class="text-xs leading-relaxed text-texto-secundario">
       Este fluxo usa o Embedded Signup com
-      <code class="rounded bg-marfim px-1 py-0.5 text-[11px]">whatsapp_business_app_onboarding</code>
+      <code class="rounded bg-marfim px-1 py-0.5 text-[11px]"
+        >whatsapp_business_app_onboarding</code
+      >
       para números que já estão no WhatsApp Business App.
     </p>
 
@@ -102,8 +98,8 @@ const debugSeguro = computed(() => {
     >
       <ShieldAlert class="mt-0.5 size-4 shrink-0" />
       <span>
-        Defina <strong>VITE_META_APP_ID</strong> e
-        <strong>VITE_META_WHATSAPP_CONFIG_ID</strong> no ambiente do frontend.
+        Defina <strong>VITE_META_APP_ID</strong> e <strong>VITE_META_WHATSAPP_CONFIG_ID</strong> no
+        ambiente do frontend.
       </span>
     </div>
 
@@ -135,18 +131,17 @@ const debugSeguro = computed(() => {
       <BadgeCheck class="size-4 shrink-0" />
       Conexão autorizada. O authorization code ficou em memória para o backend.
     </div>
-
-    <div
-      v-else-if="carregandoAcao"
-      class="flex items-center gap-2 text-sm text-texto-secundario"
-    >
+    <div v-else-if="carregandoAcao" class="flex items-center gap-2 text-sm text-texto-secundario">
       <Loader2 class="size-4 animate-spin" />
       {{ mensagem }}
     </div>
 
-    <details v-if="debugVisivel" class="rounded-md border border-borda/80 bg-branco p-3">
-      <summary class="cursor-pointer select-none text-xs font-medium text-texto-secundario">
+    <details v-if="debugVisivel" class="group rounded-md border border-borda/80 bg-branco p-3">
+      <summary
+        class="inline-flex cursor-pointer list-none select-none items-center gap-1.5 text-xs font-medium text-texto-secundario hover:text-texto"
+      >
         Debug Meta (somente desenvolvimento)
+        <ChevronDown class="size-3.5 transition-transform group-open:rotate-180" />
       </summary>
       <pre class="mt-2 max-h-64 overflow-auto text-[11px] leading-relaxed text-texto-secundario">{{
         JSON.stringify(debugSeguro, null, 2)

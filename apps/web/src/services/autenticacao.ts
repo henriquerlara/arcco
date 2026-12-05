@@ -41,6 +41,12 @@ export const servicoAutenticacao = {
   async sessao(): Promise<Sessao> {
     return mapearSessao(desembrulhar<SessaoBruta>(await http.get('/autenticacao/eu')));
   },
+  /** Renova o access cookie via refresh (7d). Usado no bootstrap se /eu falhar. */
+  async renovar(): Promise<Sessao> {
+    return mapearSessao(
+      desembrulhar<SessaoBruta>(await http.post('/autenticacao/renovar')),
+    );
+  },
   async sair(): Promise<void> {
     await http.post('/autenticacao/sair');
   },

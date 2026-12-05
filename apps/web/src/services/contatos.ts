@@ -12,7 +12,7 @@ export interface FiltrosContato extends ParametrosPaginacao {
   parceiro?: string;
   cidade?: string;
   responsavelId?: string;
-  /** ECOL-10b — período das métricas de parceiros (YYYY-MM-DD ou ISO). */
+  /** período das métricas de parceiros (YYYY-MM-DD ou ISO). */
   de?: string;
   ate?: string;
 }

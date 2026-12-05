@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
-import type { CadastrarInput, EntrarInput, PerfilUsuario } from '@arcco/contratos';
+import { empresaTemModulo, normalizarModulosEmpresa, permissoesDoTeto, type ModuloEmpresa, type PermissaoComercial, type CadastrarInput, type EntrarInput, type PerfilUsuario } from '@arcco/contratos';
 import type { Empresa, Sessao, Usuario } from '@/types';
 import { servicoAutenticacao } from '@/services';
 
@@ -24,7 +24,7 @@ export const useAutenticacaoStore = defineStore('autenticacao', () => {
 
   function definirSessao(sessao: Sessao) {
     usuario.value = sessao.usuario;
-    empresa.value = sessao.empresa;
+    empresa.value = sessao.empresa ? { ...sessao.empresa, modulos: normalizarModulosEmpresa(sessao.empresa.modulos) } : null;
     permissoesComerciais.value =
       sessao.permissoesComerciais === undefined ? null : sessao.permissoesComerciais;
   }
@@ -41,8 +41,13 @@ export const useAutenticacaoStore = defineStore('autenticacao', () => {
 
   /** null = modo legado (sem restrição comercial). */
   function temPermissaoComercial(chave: string): boolean {
+    if (!permissoesDoTeto(empresa.value?.modulos).has(chave as PermissaoComercial)) return false;
     if (permissoesComerciais.value === null) return true;
     return permissoesComerciais.value.includes(chave);
+  }
+
+  function temModulo(modulo: ModuloEmpresa): boolean {
+    return empresaTemModulo(empresa.value?.modulos, modulo);
   }
 
   async function carregarSessao(): Promise<boolean> {
@@ -52,8 +57,17 @@ export const useAutenticacaoStore = defineStore('autenticacao', () => {
       definirSessao(sessao);
       return true;
     } catch {
-      limpar();
-      return false;
+      // Access expirado (~15m) com refresh ainda válido: renovar cookies e buscar /eu de novo.
+      // (O interceptor de http também renova em 401; isto cobre o bootstrap/F5.)
+      try {
+        await servicoAutenticacao.renovar();
+        const sessao = await servicoAutenticacao.sessao();
+        definirSessao(sessao);
+        return true;
+      } catch {
+        limpar();
+        return false;
+      }
     } finally {
       carregandoSessao.value = false;
       sessaoResolvida.value = true;
@@ -114,6 +128,7 @@ export const useAutenticacaoStore = defineStore('autenticacao', () => {
     definirSessao,
     limpar,
     temPerfil,
+    temModulo,
     temPermissaoComercial,
     carregarSessao,
     entrar,

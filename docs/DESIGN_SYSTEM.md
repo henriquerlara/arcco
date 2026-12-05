@@ -2,6 +2,8 @@
 
 Identidade visual e sistema de componentes do frontend (`apps/web`). A base é **Tailwind CSS** com **tokens de marca** em CSS custom properties, sobre componentes no estilo shadcn-vue/radix-vue.
 
+O layout da área logada segue o [esqueleto da área da equipe](./ESQUELETO.md).
+
 Fontes de verdade:
 
 - `apps/web/src/styles/tokens.css` — tokens (cores, raio, sombra) como variáveis CSS.

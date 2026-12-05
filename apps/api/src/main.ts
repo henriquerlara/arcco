@@ -14,16 +14,27 @@ import multipart from '@fastify/multipart';
 import { AppModule } from './app.module';
 import { carregarEnv } from './config/env';
 
-/** Aceita localhost e 127.0.0.1 (e variantes de porta) para desenvolvimento local. */
+/** Aceita localhost e 127.0.0.1 (e portas Vite comuns) para desenvolvimento local. */
 function origensPermitidas(frontendUrl: string): string[] {
   const base = frontendUrl.replace(/\/$/, '');
   const variantes = new Set<string>([base]);
   try {
     const url = new URL(base);
-    if (url.hostname === 'localhost') {
-      variantes.add(`${url.protocol}//127.0.0.1${url.port ? `:${url.port}` : ''}`);
-    } else if (url.hostname === '127.0.0.1') {
-      variantes.add(`${url.protocol}//localhost${url.port ? `:${url.port}` : ''}`);
+    const hosts =
+      url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+        ? ['localhost', '127.0.0.1']
+        : [url.hostname];
+    const portas = new Set<string>();
+    if (url.port) portas.add(url.port);
+    // Vite sobe em 5173; se ocupada, usa 5174/5175 — libera as três no local.
+    if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+      for (const p of ['5173', '5174', '5175']) portas.add(p);
+    }
+    for (const host of hosts) {
+      for (const porta of portas) {
+        variantes.add(`${url.protocol}//${host}:${porta}`);
+      }
+      if (!url.port) variantes.add(`${url.protocol}//${host}`);
     }
   } catch {
     // mantem apenas a URL original

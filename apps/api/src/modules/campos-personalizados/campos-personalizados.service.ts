@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   EntidadeCampoPersonalizado,
+  empresaTemModulo,
   type criarCampoPersonalizadoSchema,
 } from '@arcco/contratos';
 import type { z } from 'zod';
 import { PrismaService } from '../../database/prisma.service';
+import { PlatformPrismaService } from '../../database/platform-prisma.service';
 import { Erros } from '../../common/erros/erros';
 import {
   validarDadosPersonalizados,
@@ -16,7 +18,10 @@ type AtualizarCampoInput = Partial<CriarCampoInput>;
 
 @Injectable()
 export class CamposPersonalizadosService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly platform?: PlatformPrismaService,
+  ) {}
 
   listar(empresaId: string, entidade?: EntidadeCampoPersonalizado) {
     return this.prisma.campoPersonalizado.findMany({
@@ -27,7 +32,8 @@ export class CamposPersonalizadosService {
 
   async obter(empresaId: string, id: string) {
     const campo = await this.prisma.campoPersonalizado.findFirst({ where: { id, empresaId } });
-    if (!campo) throw Erros.naoEncontrado('CAMPO_NAO_ENCONTRADO', 'Campo personalizado nao encontrado');
+    if (!campo)
+      throw Erros.naoEncontrado('CAMPO_NAO_ENCONTRADO', 'Campo personalizado nao encontrado');
     return campo;
   }
 
@@ -55,10 +61,6 @@ export class CamposPersonalizadosService {
         opcoes: dto.opcoes ?? [],
         ordem: dto.ordem ?? 0,
         ativo: dto.ativo ?? true,
-        usarNoChatbot: dto.usarNoChatbot ?? false,
-        textoPergunta: dto.textoPergunta ?? null,
-        mostrarNoResumo: dto.mostrarNoResumo ?? true,
-        permitirFiltro: dto.permitirFiltro ?? false,
       },
     });
   }
@@ -75,10 +77,6 @@ export class CamposPersonalizadosService {
         opcoes: dto.opcoes ?? undefined,
         ordem: dto.ordem,
         ativo: dto.ativo,
-        usarNoChatbot: dto.usarNoChatbot,
-        textoPergunta: dto.textoPergunta,
-        mostrarNoResumo: dto.mostrarNoResumo,
-        permitirFiltro: dto.permitirFiltro,
       },
     });
   }
@@ -101,7 +99,9 @@ export class CamposPersonalizadosService {
       rotulo: c.rotulo,
       tipo: c.tipo,
       obrigatorio: c.obrigatorio,
-      opcoes: Array.isArray(c.opcoes) ? c.opcoes.filter((o): o is string => typeof o === 'string') : [],
+      opcoes: Array.isArray(c.opcoes)
+        ? c.opcoes.filter((o): o is string => typeof o === 'string')
+        : [],
       ativo: c.ativo,
     }));
   }
@@ -114,6 +114,14 @@ export class CamposPersonalizadosService {
     entidade: EntidadeCampoPersonalizado,
     dados: Record<string, unknown> | null | undefined,
   ): Promise<Record<string, unknown>> {
+    if (this.platform) {
+      const empresa = await this.platform.empresa.findUnique({
+        where: { id: empresaId },
+        select: { modulos: true },
+      });
+      // Campos obrigatórios ocultos não podem impedir cadastros básicos do core.
+      if (!empresaTemModulo(empresa?.modulos, 'config_avancada')) return {};
+    }
     const definicoes = await this.carregarDefinicoes(empresaId, entidade);
     const resultado = validarDadosPersonalizados(definicoes, dados);
     if (!resultado.valido) {

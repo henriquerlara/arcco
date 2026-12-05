@@ -6,7 +6,7 @@ import {
   precisaCustoReferenciaSaldo,
 } from './custo-medio';
 
-describe('ECOL-05 custo médio', () => {
+describe('custo médio', () => {
   it('reproduz a tabela 7.7.2', () => {
     const primeira = calcularCustoAposEntrada({
       saldoAnterior: 0,

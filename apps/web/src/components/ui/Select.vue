@@ -12,7 +12,7 @@ import {
   SelectViewport,
 } from 'radix-vue';
 import { Check, ChevronDown } from 'lucide-vue-next';
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { cn } from '@/composables/cn';
 
 export interface OpcaoSelect {
@@ -34,6 +34,19 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ (e: 'update:modelValue', valor: string): void }>();
+
+/** Uma única opção = não há escolha; mostra valor fixo, sem abrir lista. */
+const unicaOpcao = computed(() => (props.opcoes.length === 1 ? props.opcoes[0] : null));
+const soLeitura = computed(() => Boolean(unicaOpcao.value));
+
+watch(
+  () => [unicaOpcao.value?.valor, props.modelValue] as const,
+  ([unico]) => {
+    if (unico == null) return;
+    if (props.modelValue !== unico) emit('update:modelValue', unico);
+  },
+  { immediate: true },
+);
 
 const opcoesInternas = computed(() =>
   props.opcoes.map((opcao) => ({
@@ -60,10 +73,30 @@ const triggerClasses = computed(() =>
     props.class,
   ),
 );
+
+const leituraClasses = computed(() =>
+  cn(
+    'flex h-10 w-full cursor-not-allowed items-center justify-between rounded-md border border-borda bg-marfim/60 px-3 py-2 text-sm text-texto opacity-60',
+    props.invalido ? 'border-erro' : undefined,
+    props.class,
+  ),
+);
 </script>
 
 <template>
-  <SelectRoot v-model="valorInterno" :disabled="disabled">
+  <div
+    v-if="soLeitura && unicaOpcao"
+    :id="id"
+    role="combobox"
+    aria-disabled="true"
+    aria-readonly="true"
+    :title="'Única opção disponível'"
+    :class="leituraClasses"
+  >
+    <span class="truncate">{{ unicaOpcao.rotulo }}</span>
+    <ChevronDown class="size-4 shrink-0 text-texto-secundario" aria-hidden="true" />
+  </div>
+  <SelectRoot v-else v-model="valorInterno" :disabled="disabled">
     <SelectTrigger :id="id" :class="triggerClasses" :aria-invalid="invalido || undefined">
       <SelectValue :placeholder="placeholder ?? 'Selecione…'" />
       <SelectIcon as-child>
@@ -74,9 +107,10 @@ const triggerClasses = computed(() =>
       <SelectContent
         position="popper"
         :side-offset="4"
-        class="z-50 max-h-72 min-w-[--radix-select-trigger-width] overflow-hidden rounded-md border border-borda bg-branco shadow-flutuante animate-fade-in"
+        :collision-padding="8"
+        class="z-[60] max-h-72 min-w-[--radix-select-trigger-width] overflow-hidden rounded-md border border-borda bg-branco shadow-flutuante animate-fade-in"
       >
-        <SelectViewport class="p-1">
+        <SelectViewport class="max-h-60 overflow-y-auto p-1">
           <SelectItem
             v-for="opcao in opcoesInternas"
             :key="opcao.valor"

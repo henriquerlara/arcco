@@ -1,10 +1,10 @@
-# ARCCO — Chatbot (Ecolume v8)
+# ARCCO — Chatbot comercial
 
-O chatbot faz a triagem inicial das conversas de WhatsApp seguindo o **fluxo oficial Ecolume v8**: cumprimenta, oferece o menu de 5 seções, coleta dados em cada ramificação e transfere para um atendente humano com resumo estruturado.
+O chatbot faz a triagem inicial das conversas de WhatsApp seguindo o **fluxo padrão do ARCCO**: cumprimenta, oferece o menu de 5 seções, coleta dados em cada ramificação e transfere para um atendente humano com resumo estruturado.
 
 Implementação:
 
-- `apps/api/src/modules/chatbot/mensagens-ecolume.ts` — textos oficiais do PDF v8.
+- `apps/api/src/modules/chatbot/mensagens-comerciais.ts` — textos do atendimento comercial.
 - `apps/api/src/modules/chatbot/maquina-estados.ts` — **máquina de estados pura** (sem I/O), determinística e testada.
 - `apps/api/src/modules/chatbot/chatbot.service.ts` — orquestração (CPF, persistir estado/resumo, criar oportunidade, transferir).
 - `apps/api/src/modules/ia/` — classificação de intenção auxiliar (`rules` ou `openai`) quando o cliente não usa o menu numérico.
@@ -37,7 +37,7 @@ Usada em Novo Orçamento:
 
 Enum `IntencaoChatbot` (`@arcco/contratos`):
 
-| Intenção | Uso no v8 |
+| Intenção | Uso no atendimento |
 | --- | --- |
 | `VENDAS` | Menu 1 / palavras “vendas”, “comercial” |
 | `NOVO_ORCAMENTO` / `NEGOCIAR_*` / `AJUSTAR_*` | NLP → entra no submenu de Vendas |
@@ -101,10 +101,10 @@ Fora do horário, o bot ainda executa a triagem, mas acrescenta `mensagemForaHor
 
 ## Limites
 
-- Respostas são textos determinísticos do PDF (não geradas por LLM).
+- Respostas são textos padrão do atendimento (não geradas por LLM).
 - Mídia pedida (arquivo/foto) é aceita como resposta e o fluxo avança — o conteúdo não é interpretado.
 - Sem roteamento automático por setor (vendedor/financeiro/SAC): todos vão à fila humana, com a seção no resumo.
-- Campos personalizados `usarNoChatbot` **não** dirigem mais o fluxo (substituídos pelas etapas fixas do v8).
+- O fluxo do bot é fixo. Campos personalizados pertencem aos cadastros e não configuram perguntas do atendimento.
 
 ---
 

@@ -6,7 +6,7 @@ import { Erros } from '../../common/erros/erros';
 import { PermissoesService } from './permissoes.service';
 
 /**
- * Rede de segurança da ECOL-26a. O controller continua chamando filtrar de forma
+ * Rede de segurança da . O controller continua chamando filtrar de forma
  * explícita; esta camada cobre resposta, corpo e consulta mesmo se um endpoint
  * novo esquecer a chamada. No modo legado a publicação devolve o valor intacto.
  */

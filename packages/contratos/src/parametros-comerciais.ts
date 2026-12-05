@@ -1,8 +1,7 @@
 /**
- * ECOL-02 — parâmetros comerciais por empresa (§16.4).
- * Defaults só onde o PDF fixa. Desconto máximo: sem default inventado (null = bloqueado).
- * Margem/validade: sugestões P6 (estrutura pronta; uso opcional).
- * Fiscal: estrutura P3 vazia — não inventar CFOP/CST/regime.
+ * Preferências comerciais de qualquer empresa.
+ * Desconto máximo sem configuração fica bloqueado para usuários sem permissão.
+ * Margem e validade são opcionais; os dados fiscais dependem do contador.
  */
 
 import { ModeloPagamentoPedido, MOTIVOS_PERDA_PADRAO, RT_PADRAO_PARCEIRO } from './enums/index.js';
@@ -15,7 +14,7 @@ import {
   CONFIG_DIAS_CHECKLIST_PENDENTE,
   DIAS_ALERTA_DASHBOARD_PADRAO,
   lerDiasChecklistPendente,
-} from './dashboard-ecolume.js';
+} from './dashboard-comercial.js';
 import {
   CONFIG_FISCAL_CFOP,
   CONFIG_FISCAL_CSOSN,
@@ -52,7 +51,7 @@ export type MotivoPerdaConfig = {
   exigeDescricao: boolean;
 };
 
-export type ParametrosComerciaisEcolume = {
+export type ParametrosComerciais = {
   diasOrcamentoSemMovimentacao: number;
   diasChecklistPendente: number;
   rtPadraoParceiro: number;
@@ -150,12 +149,11 @@ export function lerModelosPagamentoHabilitados(configuracoes: unknown): string[]
   const todos = modelosPagamentoPadrao();
   if (!Array.isArray(lista) || lista.length === 0) return todos;
   const set = new Set(todos);
-  const filtrados = lista
-    .filter((x): x is string => typeof x === 'string' && set.has(x));
+  const filtrados = lista.filter((x): x is string => typeof x === 'string' && set.has(x));
   return filtrados.length ? filtrados : todos;
 }
 
-export function lerParametrosComerciais(configuracoes: unknown): ParametrosComerciaisEcolume {
+export function lerParametrosComerciais(configuracoes: unknown): ParametrosComerciais {
   const raw = (configuracoes ?? {}) as Record<string, unknown>;
   const fiscal = lerParametrosFiscais(configuracoes);
   return {
@@ -173,7 +171,7 @@ export function lerParametrosComerciais(configuracoes: unknown): ParametrosComer
 }
 
 /** Defaults documentados (desconto máximo permanece null). */
-export function parametrosComerciaisPadrao(): ParametrosComerciaisEcolume {
+export function parametrosComerciaisPadrao(): ParametrosComerciais {
   return {
     diasOrcamentoSemMovimentacao: DIAS_ORCAMENTO_SEM_MOVIMENTACAO_PADRAO,
     diasChecklistPendente: DIAS_ALERTA_DASHBOARD_PADRAO,
@@ -231,7 +229,7 @@ export function validarPrecoDentroDoDescontoMaximo(entrada: {
       ok: false,
       codigo: 'PRECO_ALTERACAO_INDISPONIVEL',
       mensagem:
-        'Sem permissao de custos e sem percentual maximo configurado (ECOL-02), o preco nao pode ser alterado',
+        'Sem permissao de custos e sem percentual maximo configurado (), o preco nao pode ser alterado',
     };
   }
 
@@ -265,15 +263,13 @@ export function validarDescontoEfetivoOrcamento(entrada: {
       ok: false,
       codigo: 'DESCONTO_ALTERACAO_INDISPONIVEL',
       mensagem:
-        'Sem permissao de custos e sem percentual maximo (ECOL-02), o desconto nao pode ser alterado',
+        'Sem permissao de custos e sem percentual maximo (), o desconto nao pode ser alterado',
     };
   }
 
-  const piso =
-    entrada.totalSugerido * (1 - entrada.descontoMaximoPercentual / 100);
+  const piso = entrada.totalSugerido * (1 - entrada.descontoMaximoPercentual / 100);
   if (entrada.totalFinal + 0.01 < piso) {
-    const pct =
-      ((entrada.totalSugerido - entrada.totalFinal) / entrada.totalSugerido) * 100;
+    const pct = ((entrada.totalSugerido - entrada.totalFinal) / entrada.totalSugerido) * 100;
     return {
       ok: false,
       codigo: 'DESCONTO_ACIMA_DO_LIMITE',

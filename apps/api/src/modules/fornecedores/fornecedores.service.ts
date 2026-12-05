@@ -6,7 +6,6 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { Erros } from '../../common/erros/erros';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { PermissoesService } from '../permissoes/permissoes.service';
 
 type CriarInput = z.infer<typeof criarFornecedorSchema>;
 type AtualizarInput = z.infer<typeof atualizarFornecedorSchema>;
@@ -15,18 +14,8 @@ type AtualizarInput = z.infer<typeof atualizarFornecedorSchema>;
 export class FornecedoresService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly permissoes: PermissoesService,
     private readonly auditoria: AuditoriaService,
   ) {}
-
-  private async exigirEcolume(empresaId: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.naoEncontrado(
-        'FORNECEDOR_INDISPONIVEL',
-        'O cadastro de fornecedores nao esta disponivel para esta empresa',
-      );
-    }
-  }
 
   private exigirCnpj(valor: string): string {
     const cnpj = digitosCnpj(valor);
@@ -36,10 +25,7 @@ export class FornecedoresService {
     return cnpj;
   }
 
-  private normalizar(registro: {
-    aliquotaSt: Prisma.Decimal | number;
-    [chave: string]: unknown;
-  }) {
+  private normalizar(registro: { aliquotaSt: Prisma.Decimal | number; [chave: string]: unknown }) {
     return {
       ...registro,
       aliquotaSt: Number(registro.aliquotaSt),
@@ -47,7 +33,6 @@ export class FornecedoresService {
   }
 
   async listar(empresaId: string, busca?: string) {
-    await this.exigirEcolume(empresaId);
     const where: Prisma.FornecedorWhereInput = { empresaId };
     const termo = busca?.trim();
     if (termo) {
@@ -66,7 +51,6 @@ export class FornecedoresService {
   }
 
   async obter(empresaId: string, id: string) {
-    await this.exigirEcolume(empresaId);
     const fornecedor = await this.prisma.fornecedor.findFirst({ where: { id, empresaId } });
     if (!fornecedor) {
       throw Erros.naoEncontrado('FORNECEDOR_NAO_ENCONTRADO', 'Fornecedor nao encontrado');
@@ -75,7 +59,6 @@ export class FornecedoresService {
   }
 
   async criar(empresaId: string, dto: CriarInput) {
-    await this.exigirEcolume(empresaId);
     const cnpj = this.exigirCnpj(dto.cnpj);
     const existente = await this.prisma.fornecedor.findFirst({ where: { empresaId, cnpj } });
     if (existente) {
@@ -110,28 +93,23 @@ export class FornecedoresService {
       }
     }
 
-    const stNova =
-      dto.aliquotaSt === undefined ? undefined : Number(dto.aliquotaSt.toFixed(4));
+    const stNova = dto.aliquotaSt === undefined ? undefined : Number(dto.aliquotaSt.toFixed(4));
     const stMudou = stNova !== undefined && stNova !== Number(atual.aliquotaSt);
 
-    // ST% e demais campos na mesma TX do log (§16.3 / ECOL-27b).
+    // ST% e demais campos na mesma transação do registro de auditoria.
     const atualizado = await this.prisma.$transaction(async (tx) => {
       const gravado = await tx.fornecedor.update({
         where: { id },
         data: {
           nome: dto.nome?.trim(),
-          nomeCurto:
-            dto.nomeCurto === undefined ? undefined : dto.nomeCurto?.trim() || null,
+          nomeCurto: dto.nomeCurto === undefined ? undefined : dto.nomeCurto?.trim() || null,
           cnpj: dto.cnpj === undefined ? undefined : this.exigirCnpj(dto.cnpj),
-          aliquotaSt:
-            stNova === undefined ? undefined : new Prisma.Decimal(stNova.toFixed(4)),
-          contatoNome:
-            dto.contatoNome === undefined ? undefined : dto.contatoNome?.trim() || null,
+          aliquotaSt: stNova === undefined ? undefined : new Prisma.Decimal(stNova.toFixed(4)),
+          contatoNome: dto.contatoNome === undefined ? undefined : dto.contatoNome?.trim() || null,
           telefone:
             dto.telefone === undefined ? undefined : dto.telefone?.replace(/\D/g, '') || null,
           email: dto.email === undefined ? undefined : dto.email?.trim() || null,
-          observacoes:
-            dto.observacoes === undefined ? undefined : dto.observacoes?.trim() || null,
+          observacoes: dto.observacoes === undefined ? undefined : dto.observacoes?.trim() || null,
           ativo: dto.ativo,
         },
       });
@@ -148,7 +126,7 @@ export class FornecedoresService {
       }
       return gravado;
     });
-    // ST% alterado não recalcula precoVenda nem orçamentos (ECOL-08/13).
+    // ST% alterado não recalcula precoVenda nem orçamentos ().
     return this.normalizar(atualizado);
   }
 
@@ -167,7 +145,6 @@ export class FornecedoresService {
 
   /** Vínculo opcional sem apagar codigoFornecedor textual. */
   async vincularProduto(empresaId: string, produtoId: string, fornecedorId: string | null) {
-    await this.exigirEcolume(empresaId);
     const produto = await this.prisma.produto.findFirst({ where: { id: produtoId, empresaId } });
     if (!produto) throw Erros.naoEncontrado('PRODUTO_NAO_ENCONTRADO', 'Produto nao encontrado');
     if (fornecedorId) {

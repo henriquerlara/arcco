@@ -1,13 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import {
-  ChaveEtapaSistema,
   ConclusaoEntrega,
   criarRespostaPaginada,
   FaseKanbanPedido,
-  PerfilUsuario,
   StatusPedido,
   TipoAtividade,
-  TipoChecklistPedido,
   type atualizarAtividadeSchema,
   type concluirEntregaSchema,
   type concluirFollowUpSchema,
@@ -21,7 +18,6 @@ import { Erros } from '../../common/erros/erros';
 import { EventosService, TipoEvento } from '../eventos/eventos.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
 import { lerAjustes, persistirAjustes } from '../../common/utils/ajustes-persistir';
-
 type CriarAtividadeInput = z.infer<typeof criarAtividadeSchema>;
 type AtualizarAtividadeInput = z.infer<typeof atualizarAtividadeSchema>;
 type ConcluirEntregaInput = z.infer<typeof concluirEntregaSchema>;
@@ -33,13 +29,12 @@ type PaginacaoQuery = z.infer<typeof paginacaoQuerySchema> & {
   pedidoId?: string;
   tipo?: string;
   atrasadas?: string;
-  /** ECOL-20 — só entregas pendentes, ordenadas por data. */
+  /** só entregas pendentes, ordenadas por data. */
   entregasAFazer?: string;
-  /** ECOL-22 — intervalo inclusivo ISO (calendário). */
+  /** intervalo inclusivo ISO (calendário). */
   de?: string;
   ate?: string;
 };
-
 const INCLUDE_PADRAO = {
   contato: { select: { id: true, nome: true, telefone: true } },
   oportunidade: {
@@ -61,9 +56,7 @@ const INCLUDE_PADRAO = {
     },
   },
 } satisfies Prisma.AtividadeInclude;
-
 type Tx = Prisma.TransactionClient;
-
 @Injectable()
 export class AtividadesService {
   constructor(
@@ -71,12 +64,14 @@ export class AtividadesService {
     private readonly eventos: EventosService,
     private readonly permissoes: PermissoesService,
   ) {}
-
-  /** ECOL-26b — filtro de escopo agenda (TODAS / PROPRIAS / ENTREGAS). */
+  /** filtro de escopo agenda (TODAS / PROPRIAS / ENTREGAS). */
   private async aplicarEscopoAgenda(
     where: Prisma.AtividadeWhereInput,
     empresaId: string,
-    usuario?: { id: string; perfil: string } | null,
+    usuario?: {
+      id: string;
+      perfil: string;
+    } | null,
   ): Promise<void> {
     if (!usuario) return;
     const escopo = await this.permissoes.escopoAgenda({
@@ -92,11 +87,13 @@ export class AtividadesService {
     }
     where.responsavelId = usuario.id;
   }
-
   async listar(
     empresaId: string,
     query: PaginacaoQuery,
-    usuario?: { id: string; perfil: string } | null,
+    usuario?: {
+      id: string;
+      perfil: string;
+    } | null,
   ) {
     const where: Prisma.AtividadeWhereInput = { empresaId };
     if (query.entregasAFazer === 'true' || query.entregasAFazer === '1') {
@@ -127,7 +124,6 @@ export class AtividadesService {
     if (query.tipo && Object.values(TipoAtividade).includes(query.tipo as TipoAtividade)) {
       where.tipo = query.tipo as TipoAtividade;
     }
-
     const de = query.de ? new Date(query.de) : null;
     const ate = query.ate ? new Date(query.ate) : null;
     const deOk = Boolean(de && !Number.isNaN(de.getTime()));
@@ -143,7 +139,6 @@ export class AtividadesService {
         where.vencimento = faixa;
       }
     }
-
     const [dados, total] = await this.prisma.$transaction([
       this.prisma.atividade.findMany({
         where,
@@ -154,20 +149,22 @@ export class AtividadesService {
       }),
       this.prisma.atividade.count({ where }),
     ]);
-
     return criarRespostaPaginada(dados, total, query.pagina, query.porPagina);
   }
-
   async obter(
     empresaId: string,
     id: string,
-    usuario?: { id: string; perfil: string } | null,
+    usuario?: {
+      id: string;
+      perfil: string;
+    } | null,
   ) {
     const atividade = await this.prisma.atividade.findFirst({
       where: { id, empresaId },
       include: INCLUDE_PADRAO,
     });
-    if (!atividade) throw Erros.naoEncontrado('ATIVIDADE_NAO_ENCONTRADA', 'Atividade nao encontrada');
+    if (!atividade)
+      throw Erros.naoEncontrado('ATIVIDADE_NAO_ENCONTRADA', 'Atividade nao encontrada');
     if (usuario) {
       const escopo = await this.permissoes.escopoAgenda({
         id: usuario.id,
@@ -190,15 +187,11 @@ export class AtividadesService {
     }
     return atividade;
   }
-
   /**
-   * ECOL-20 — sugestão de endereço/contato a partir do pedido (obra → cliente).
+   * sugestão de endereço/contato a partir do pedido (obra → cliente).
    * Não grava nada.
    */
   async sugerirEntrega(empresaId: string, pedidoId: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('AGENDA_ENTREGA_INDISPONIVEL', 'Entregas so na personalizacao ECOLUME');
-    }
     const pedido = await this.prisma.pedido.findFirst({
       where: { id: pedidoId, empresaId },
       include: {
@@ -237,7 +230,6 @@ export class AtividadesService {
           cidade: cli.cidade,
           uf: cli.uf,
         };
-
     return {
       pedidoId: pedido.id,
       numero: pedido.numero,
@@ -253,7 +245,6 @@ export class AtividadesService {
       itensConferencia: await this.itensConferencia(empresaId, pedido.id),
     };
   }
-
   async itensConferencia(empresaId: string, pedidoId: string) {
     const itens = await this.prisma.itemPedido.findMany({
       where: { pedidoId, pedido: { empresaId } },
@@ -270,24 +261,20 @@ export class AtividadesService {
       unidade: i.unidade,
     }));
   }
-
   async criar(empresaId: string, responsavelPadrao: string, dto: CriarAtividadeInput) {
-    const ecolume = await this.permissoes.empresaEcolume(empresaId);
-    if (dto.tipo === TipoAtividade.ENTREGA || dto.tipo === TipoAtividade.VISITA) {
-      if (!ecolume) {
-        throw Erros.invalido('TIPO_ATIVIDADE_INDISPONIVEL', 'Tipo so na personalizacao ECOLUME');
-      }
-    }
-
     let contatoId = dto.contatoId ?? null;
     let oportunidadeId = dto.oportunidadeId ?? null;
     let pedidoId = dto.pedidoId ?? null;
-
     if (dto.tipo === TipoAtividade.ENTREGA) {
       if (!pedidoId) throw Erros.invalido('PEDIDO_OBRIGATORIO', 'Entrega exige pedido');
       const pedido = await this.prisma.pedido.findFirst({
         where: { id: pedidoId, empresaId },
-        select: { id: true, status: true, oportunidadeId: true, oportunidade: { select: { contatoId: true } } },
+        select: {
+          id: true,
+          status: true,
+          oportunidadeId: true,
+          oportunidade: { select: { contatoId: true } },
+        },
       });
       if (!pedido) throw Erros.naoEncontrado('PEDIDO_NAO_ENCONTRADO', 'Pedido nao encontrado');
       if (pedido.status === StatusPedido.CANCELADO) {
@@ -302,7 +289,6 @@ export class AtividadesService {
       });
       contatoId = oportunidade?.contatoId ?? null;
     }
-
     if (oportunidadeId) {
       const opp = await this.prisma.oportunidade.findFirst({
         where: { id: oportunidadeId, empresaId },
@@ -317,7 +303,6 @@ export class AtividadesService {
       });
       if (!c) throw Erros.naoEncontrado('CONTATO_NAO_ENCONTRADO', 'Cliente nao encontrado');
     }
-
     const criada = await this.prisma.atividade.create({
       data: {
         empresaId,
@@ -359,15 +344,16 @@ export class AtividadesService {
     }
     return criada;
   }
-
   async atualizar(
     empresaId: string,
     id: string,
     dto: AtualizarAtividadeInput,
-    usuario?: { id: string; perfil: string } | null,
+    usuario?: {
+      id: string;
+      perfil: string;
+    } | null,
   ) {
     const atual = await this.obter(empresaId, id, usuario);
-
     const data: Prisma.AtividadeUncheckedUpdateInput = {
       tipo: dto.tipo,
       titulo: dto.titulo,
@@ -391,7 +377,6 @@ export class AtividadesService {
       contatoLocalNome: dto.contatoLocalNome,
       contatoLocalTelefone: dto.contatoLocalTelefone,
     };
-
     if (dto.concluida !== undefined && dto.concluida !== atual.concluida) {
       if (atual.tipo === TipoAtividade.ENTREGA && dto.concluida === true) {
         throw Erros.invalido(
@@ -402,13 +387,14 @@ export class AtividadesService {
       data.concluida = dto.concluida;
       data.concluidaEm = dto.concluida ? new Date() : null;
     }
-
     const atualizada = await this.prisma.atividade.update({
       where: { id },
       data,
       include: INCLUDE_PADRAO,
     });
-    const oportunidades = new Set([atual.oportunidadeId, atualizada.oportunidadeId].filter(Boolean));
+    const oportunidades = new Set(
+      [atual.oportunidadeId, atualizada.oportunidadeId].filter(Boolean),
+    );
     for (const oportunidadeId of oportunidades) {
       await this.eventos.sincronizarProximaAcao(empresaId, oportunidadeId!);
     }
@@ -431,7 +417,6 @@ export class AtividadesService {
     }
     return atualizada;
   }
-
   async concluir(empresaId: string, id: string, usuarioId?: string) {
     const atual = await this.obter(empresaId, id);
     if (atual.tipo === TipoAtividade.ENTREGA) {
@@ -440,14 +425,8 @@ export class AtividadesService {
         'Conclua entregas pela rota de entrega parcial/final',
       );
     }
-    if (
-      atual.tipo === TipoAtividade.FOLLOW_UP &&
-      (await this.permissoes.empresaEcolume(empresaId))
-    ) {
-      throw Erros.invalido(
-        'USE_CONCLUIR_FOLLOW_UP',
-        'Conclua follow-up informando o resultado',
-      );
+    if (atual.tipo === TipoAtividade.FOLLOW_UP) {
+      throw Erros.invalido('USE_CONCLUIR_FOLLOW_UP', 'Conclua follow-up informando o resultado');
     }
     if (atual.concluida) return atual;
     const concluida = await this.prisma.atividade.update({
@@ -480,9 +459,8 @@ export class AtividadesService {
     }
     return concluida;
   }
-
   /**
-   * ECOL-20 — conclusão parcial (só atividade) ou final (checklist + Kanban Entregue).
+   * conclusão parcial (só atividade) ou final (checklist + Kanban Entregue).
    * Idempotente se já concluída.
    */
   async concluirEntrega(
@@ -491,147 +469,109 @@ export class AtividadesService {
     dto: ConcluirEntregaInput,
     usuarioId: string,
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('AGENDA_ENTREGA_INDISPONIVEL', 'Entregas so na personalizacao ECOLUME');
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`
+    return this.prisma
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtext(${`${empresaId}:ativ-entrega:${id}`}))
       `;
-
-      const atual = await tx.atividade.findFirst({
-        where: { id, empresaId },
-        include: INCLUDE_PADRAO,
-      });
-      if (!atual) throw Erros.naoEncontrado('ATIVIDADE_NAO_ENCONTRADA', 'Atividade nao encontrada');
-      if (atual.tipo !== TipoAtividade.ENTREGA) {
-        throw Erros.invalido('NAO_E_ENTREGA', 'Atividade nao e entrega');
-      }
-      if (!atual.pedidoId) {
-        throw Erros.invalido('PEDIDO_OBRIGATORIO', 'Entrega sem pedido');
-      }
-
-      if (atual.concluida) {
-        return {
-          ...atual,
-          itensConferencia: await this.itensConferenciaTx(tx, empresaId, atual.pedidoId),
-          idempotente: true,
-        };
-      }
-
-      const pedido = await tx.pedido.findFirst({
-        where: { id: atual.pedidoId, empresaId },
-        include: { checklist: true },
-      });
-      if (!pedido) throw Erros.naoEncontrado('PEDIDO_NAO_ENCONTRADO', 'Pedido nao encontrado');
-      if (pedido.status === StatusPedido.CANCELADO) {
-        throw Erros.invalido('PEDIDO_CANCELADO', 'Pedido cancelado nao recebe entrega');
-      }
-
-      const modo = dto.final ? ConclusaoEntrega.FINAL : ConclusaoEntrega.PARCIAL;
-      const agora = new Date();
-
-      await tx.atividade.update({
-        where: { id },
-        data: {
-          concluida: true,
-          concluidaEm: agora,
-          concluidaPorId: usuarioId,
-          conclusaoEntrega: modo,
-        },
-      });
-
-      if (dto.final) {
-        const itemEntrega = pedido.checklist.find(
-          (c) => c.tipo === TipoChecklistPedido.ENTREGUE && c.aplicavel,
-        );
-        if (itemEntrega && !itemEntrega.concluido) {
-          await tx.checklistItemPedido.update({
-            where: { id: itemEntrega.id },
-            data: { concluido: true, concluidoEm: agora, usuarioId },
+        const atual = await tx.atividade.findFirst({
+          where: { id, empresaId },
+          include: INCLUDE_PADRAO,
+        });
+        if (!atual)
+          throw Erros.naoEncontrado('ATIVIDADE_NAO_ENCONTRADA', 'Atividade nao encontrada');
+        if (atual.tipo !== TipoAtividade.ENTREGA) {
+          throw Erros.invalido('NAO_E_ENTREGA', 'Atividade nao e entrega');
+        }
+        if (!atual.pedidoId) {
+          throw Erros.invalido('PEDIDO_OBRIGATORIO', 'Entrega sem pedido');
+        }
+        if (atual.concluida) {
+          return {
+            ...atual,
+            itensConferencia: await this.itensConferenciaTx(tx, empresaId, atual.pedidoId),
+            idempotente: true,
+          };
+        }
+        const pedido = await tx.pedido.findFirst({
+          where: { id: atual.pedidoId, empresaId },
+        });
+        if (!pedido) throw Erros.naoEncontrado('PEDIDO_NAO_ENCONTRADO', 'Pedido nao encontrado');
+        if (pedido.status === StatusPedido.CANCELADO) {
+          throw Erros.invalido('PEDIDO_CANCELADO', 'Pedido cancelado nao recebe entrega');
+        }
+        const modo = dto.final ? ConclusaoEntrega.FINAL : ConclusaoEntrega.PARCIAL;
+        const agora = new Date();
+        await tx.atividade.update({
+          where: { id },
+          data: {
+            concluida: true,
+            concluidaEm: agora,
+            concluidaPorId: usuarioId,
+            conclusaoEntrega: modo,
+          },
+        });
+        if (dto.final) {
+          // Entrega final só move para Entregue; Finalizado é via kanban (arrastar).
+          if (pedido.status !== StatusPedido.FINALIZADO) {
+            const faseAntes = pedido.faseKanban || FaseKanbanPedido.PEDIDO_CONFIRMADO;
+            if (faseAntes !== FaseKanbanPedido.ENTREGUE) {
+              await tx.pedido.update({
+                where: { id: pedido.id },
+                data: { faseKanban: FaseKanbanPedido.ENTREGUE },
+              });
+              await tx.historicoFasePedido.create({
+                data: {
+                  empresaId,
+                  pedidoId: pedido.id,
+                  faseAnterior: faseAntes,
+                  faseNova: FaseKanbanPedido.ENTREGUE,
+                  origem: 'ENTREGA',
+                  usuarioId,
+                  motivo: 'Entrega final',
+                },
+              });
+            }
+          }
+        }
+        if (atual.oportunidadeId) {
+          await this.eventos.registrar(tx, {
+            empresaId,
+            oportunidadeId: atual.oportunidadeId,
+            tipo: TipoEvento.ATIVIDADE_CONCLUIDA,
+            titulo: atual.titulo,
+            descricao: dto.final ? 'Entrega final' : 'Entrega parcial',
+            origem: 'USUARIO',
+            usuarioId,
+            dados: { conclusaoEntrega: modo, pedidoId: atual.pedidoId },
           });
         }
-
-        if (pedido.status !== StatusPedido.FINALIZADO) {
-          const faseAntes = pedido.faseKanban || FaseKanbanPedido.PEDIDO_CONFIRMADO;
-          if (faseAntes !== FaseKanbanPedido.ENTREGUE) {
-            await tx.pedido.update({
-              where: { id: pedido.id },
-              data: { faseKanban: FaseKanbanPedido.ENTREGUE },
-            });
-            await tx.historicoFasePedido.create({
-              data: {
-                empresaId,
-                pedidoId: pedido.id,
-                faseAnterior: faseAntes,
-                faseNova: FaseKanbanPedido.ENTREGUE,
-                origem: 'ENTREGA',
-                usuarioId,
-                motivo: 'Entrega final',
-              },
-            });
-          }
-
-          const checklist = await tx.checklistItemPedido.findMany({ where: { pedidoId: pedido.id } });
-          const aplicaveis = checklist.filter((c) => c.aplicavel);
-          const completo =
-            aplicaveis.length > 0 && aplicaveis.every((c) => c.concluido);
-          if (completo) {
-            await tx.pedido.update({
-              where: { id: pedido.id },
-              data: { status: StatusPedido.FINALIZADO, finalizadoEm: agora },
-            });
-            await tx.historicoFasePedido.create({
-              data: {
-                empresaId,
-                pedidoId: pedido.id,
-                faseAnterior: FaseKanbanPedido.ENTREGUE,
-                faseNova: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-                origem: 'CHECKLIST',
-                usuarioId,
-                motivo: 'Checklist 100% apos entrega final',
-              },
-            });
-          }
-        }
-      }
-
-      if (atual.oportunidadeId) {
-        await this.eventos.registrar(tx, {
-          empresaId,
-          oportunidadeId: atual.oportunidadeId,
-          tipo: TipoEvento.ATIVIDADE_CONCLUIDA,
-          titulo: atual.titulo,
-          descricao: dto.final ? 'Entrega final' : 'Entrega parcial',
-          origem: 'USUARIO',
-          usuarioId,
-          dados: { conclusaoEntrega: modo, pedidoId: atual.pedidoId },
+        const final = await tx.atividade.findFirstOrThrow({
+          where: { id, empresaId },
+          include: INCLUDE_PADRAO,
         });
-      }
-
-      const final = await tx.atividade.findFirstOrThrow({
-        where: { id, empresaId },
-        include: INCLUDE_PADRAO,
+        return {
+          ...final,
+          itensConferencia: await this.itensConferenciaTx(tx, empresaId, atual.pedidoId),
+          idempotente: false,
+          _oportunidadeId: atual.oportunidadeId,
+        };
+      })
+      .then(async (resultado) => {
+        const oppId = (
+          resultado as {
+            _oportunidadeId?: string | null;
+          }
+        )._oportunidadeId;
+        if (oppId) await this.eventos.sincronizarProximaAcao(empresaId, oppId);
+        const { _oportunidadeId: _, ...rest } = resultado as typeof resultado & {
+          _oportunidadeId?: string | null;
+        };
+        return rest;
       });
-      return {
-        ...final,
-        itensConferencia: await this.itensConferenciaTx(tx, empresaId, atual.pedidoId),
-        idempotente: false,
-        _oportunidadeId: atual.oportunidadeId,
-      };
-    }).then(async (resultado) => {
-      const oppId = (resultado as { _oportunidadeId?: string | null })._oportunidadeId;
-      if (oppId) await this.eventos.sincronizarProximaAcao(empresaId, oppId);
-      const { _oportunidadeId: _, ...rest } = resultado as typeof resultado & {
-        _oportunidadeId?: string | null;
-      };
-      return rest;
-    });
   }
-
   /**
-   * ECOL-21 — concluir FOLLOW_UP com resultado no histórico do negócio.
+   * concluir FOLLOW_UP com resultado no histórico do negócio.
    * Idempotente se já concluída (não duplica evento).
    */
   async concluirFollowUp(
@@ -640,85 +580,90 @@ export class AtividadesService {
     dto: ConcluirFollowUpInput,
     usuarioId: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`
+    return this.prisma
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtext(${`${empresaId}:ativ-fu:${id}`}))
       `;
-      const atual = await tx.atividade.findFirst({
-        where: { id, empresaId },
-        include: INCLUDE_PADRAO,
-      });
-      if (!atual) throw Erros.naoEncontrado('ATIVIDADE_NAO_ENCONTRADA', 'Atividade nao encontrada');
-      if (atual.tipo !== TipoAtividade.FOLLOW_UP) {
-        throw Erros.invalido('NAO_E_FOLLOW_UP', 'Atividade nao e follow-up');
-      }
-
-      if (atual.concluida) {
-        return { ...atual, idempotente: true };
-      }
-
-      const agora = new Date();
-      const atualizada = await tx.atividade.update({
-        where: { id },
-        data: {
-          concluida: true,
-          concluidaEm: agora,
-          concluidaPorId: usuarioId,
-          resultadoConclusao: dto.resultado,
-        },
-        include: INCLUDE_PADRAO,
-      });
-
-      if (atual.oportunidadeId) {
-        await this.eventos.registrar(tx, {
-          empresaId,
-          oportunidadeId: atual.oportunidadeId,
-          tipo: TipoEvento.ATIVIDADE_CONCLUIDA,
-          titulo: `Resultado: ${atual.titulo}`,
-          descricao: dto.resultado,
-          origem: 'USUARIO',
-          usuarioId,
-          dados: {
-            atividadeId: id,
-            resultadoFollowUp: dto.resultado,
-            concluidaEm: agora.toISOString(),
-          },
+        const atual = await tx.atividade.findFirst({
+          where: { id, empresaId },
+          include: INCLUDE_PADRAO,
         });
-      }
-
-      return { ...atualizada, idempotente: false, _oportunidadeId: atual.oportunidadeId };
-    }).then(async (resultado) => {
-      const oppId = (resultado as { _oportunidadeId?: string | null })._oportunidadeId;
-      if (oppId) await this.eventos.sincronizarProximaAcao(empresaId, oppId);
-      const { _oportunidadeId: _, ...rest } = resultado as typeof resultado & {
-        _oportunidadeId?: string | null;
-      };
-      return rest;
-    });
+        if (!atual)
+          throw Erros.naoEncontrado('ATIVIDADE_NAO_ENCONTRADA', 'Atividade nao encontrada');
+        if (atual.tipo !== TipoAtividade.FOLLOW_UP) {
+          throw Erros.invalido('NAO_E_FOLLOW_UP', 'Atividade nao e follow-up');
+        }
+        if (atual.concluida) {
+          return { ...atual, idempotente: true };
+        }
+        const agora = new Date();
+        const atualizada = await tx.atividade.update({
+          where: { id },
+          data: {
+            concluida: true,
+            concluidaEm: agora,
+            concluidaPorId: usuarioId,
+            resultadoConclusao: dto.resultado,
+          },
+          include: INCLUDE_PADRAO,
+        });
+        if (atual.oportunidadeId) {
+          await this.eventos.registrar(tx, {
+            empresaId,
+            oportunidadeId: atual.oportunidadeId,
+            tipo: TipoEvento.ATIVIDADE_CONCLUIDA,
+            titulo: `Resultado: ${atual.titulo}`,
+            descricao: dto.resultado,
+            origem: 'USUARIO',
+            usuarioId,
+            dados: {
+              atividadeId: id,
+              resultadoFollowUp: dto.resultado,
+              concluidaEm: agora.toISOString(),
+            },
+          });
+        }
+        return { ...atualizada, idempotente: false, _oportunidadeId: atual.oportunidadeId };
+      })
+      .then(async (resultado) => {
+        const oppId = (
+          resultado as {
+            _oportunidadeId?: string | null;
+          }
+        )._oportunidadeId;
+        if (oppId) await this.eventos.sincronizarProximaAcao(empresaId, oppId);
+        const { _oportunidadeId: _, ...rest } = resultado as typeof resultado & {
+          _oportunidadeId?: string | null;
+        };
+        return rest;
+      });
   }
-
   /**
-   * ECOL-21 / ECOL-26b — compromissos do dia + atrasados conforme escopo de agenda.
+   * / compromissos do dia + atrasados conforme escopo de agenda.
    * `todas=1` só amplia se o usuário tiver ESCOPO_AGENDA_TODAS (admin incluso).
    */
   async resumoAgenda(
     empresaId: string,
-    usuario: { id: string; perfil: string },
-    opcoes: { todas?: boolean } = {},
+    usuario: {
+      id: string;
+      perfil: string;
+    },
+    opcoes: {
+      todas?: boolean;
+    } = {},
   ) {
     const agora = new Date();
     const inicioDia = new Date(agora);
     inicioDia.setHours(0, 0, 0, 0);
     const fimDia = new Date(agora);
     fimDia.setHours(23, 59, 59, 999);
-
     const escopo = await this.permissoes.escopoAgenda({
       id: usuario.id,
       empresaId,
       perfil: usuario.perfil,
     });
     const verTodas = escopo === 'TODAS' && opcoes.todas === true;
-
     const whereBase: Prisma.AtividadeWhereInput = {
       empresaId,
       concluida: false,
@@ -734,7 +679,6 @@ export class AtividadesService {
         whereBase.responsavelId = usuario.id;
       }
     }
-
     const [doDia, atrasadas, itens] = await this.prisma.$transaction([
       this.prisma.atividade.count({
         where: {
@@ -751,17 +695,13 @@ export class AtividadesService {
       this.prisma.atividade.findMany({
         where: {
           ...whereBase,
-          OR: [
-            { vencimento: { gte: inicioDia, lte: fimDia } },
-            { vencimento: { lt: inicioDia } },
-          ],
+          OR: [{ vencimento: { gte: inicioDia, lte: fimDia } }, { vencimento: { lt: inicioDia } }],
         },
         include: INCLUDE_PADRAO,
         orderBy: { vencimento: 'asc' },
         take: 40,
       }),
     ]);
-
     return {
       doDia,
       atrasadas,
@@ -781,7 +721,6 @@ export class AtividadesService {
       })),
     };
   }
-
   async remover(empresaId: string, id: string) {
     const atual = await this.obter(empresaId, id);
     await this.prisma.atividade.delete({ where: { id } });
@@ -790,7 +729,6 @@ export class AtividadesService {
     }
     return { ok: true };
   }
-
   private async itensConferenciaTx(tx: Tx, empresaId: string, pedidoId: string) {
     const itens = await tx.itemPedido.findMany({
       where: { pedidoId, pedido: { empresaId } },
@@ -807,7 +745,6 @@ export class AtividadesService {
       unidade: i.unidade,
     }));
   }
-
   private async marcarAjusteCorrigidoNaOportunidade(
     empresaId: string,
     oportunidadeId: string,
@@ -828,7 +765,6 @@ export class AtividadesService {
       });
       return;
     }
-
     const alvo =
       (texto?.trim()
         ? ajustes.find((item) => item.status === 'pendente' && item.texto === texto.trim())

@@ -13,7 +13,6 @@ import type {
   Usuario,
 } from '@/types';
 import { desembrulhar, http } from './http';
-
 /** Extrai as configurações da empresa, preenchendo defaults ausentes. */
 function extrairConfiguracoes(empresa: Empresa): ConfiguracoesEmpresa {
   const padrao = configuracoesEmpresaPadrao();
@@ -24,11 +23,8 @@ function extrairConfiguracoes(empresa: Empresa): ConfiguracoesEmpresa {
     chatbot: { ...padrao.chatbot, ...atual.chatbot },
     onboardingConcluido: atual.onboardingConcluido ?? padrao.onboardingConcluido,
     diasFollowUpOrcamento: atual.diasFollowUpOrcamento ?? padrao.diasFollowUpOrcamento,
-    personalizacaoComercial:
-      atual.personalizacaoComercial ?? padrao.personalizacaoComercial,
   };
 }
-
 export const servicoEmpresa = {
   async obter(): Promise<Empresa> {
     return desembrulhar<Empresa>(await http.get('/empresa'));
@@ -39,9 +35,7 @@ export const servicoEmpresa = {
   async configuracoes(): Promise<ConfiguracoesEmpresa> {
     return extrairConfiguracoes(await this.obter());
   },
-  async salvarConfiguracoes(
-    dados: Partial<ConfiguracoesEmpresa>,
-  ): Promise<ConfiguracoesEmpresa> {
+  async salvarConfiguracoes(dados: Partial<ConfiguracoesEmpresa>): Promise<ConfiguracoesEmpresa> {
     const empresa = desembrulhar<Empresa>(await http.patch('/empresa/onboarding', dados));
     return extrairConfiguracoes(empresa);
   },
@@ -61,8 +55,7 @@ export const servicoEmpresa = {
     );
   },
 };
-
-/** ECOL-02 — GET/PATCH /empresa/parametros-comerciais */
+/** GET/PATCH /empresa/parametros-comerciais */
 export type ParametrosComerciaisResposta = {
   diasOrcamentoSemMovimentacao: number;
   diasChecklistPendente: number;
@@ -72,7 +65,11 @@ export type ParametrosComerciaisResposta = {
   validadeOrcamentoDias: number | null;
   descontoMaximoPercentual: number | null;
   modelosPagamentoHabilitados: string[];
-  motivosPerda: Array<{ codigo: string; rotulo: string; exigeDescricao: boolean }>;
+  motivosPerda: Array<{
+    codigo: string;
+    rotulo: string;
+    exigeDescricao: boolean;
+  }>;
   fiscal: {
     regimeTributario: string | null;
     cfopPadrao: string | null;
@@ -82,7 +79,10 @@ export type ParametrosComerciaisResposta = {
     tratamentoSt: string | null;
     informacoesComplementaresNfe: string | null;
   };
-  sugestoesP6?: { margemPadraoGlobal: number; validadeOrcamentoDias: number };
+  sugestoesP6?: {
+    margemPadraoGlobal: number;
+    validadeOrcamentoDias: number;
+  };
   certificado?: {
     tokenFocusConfigurado: boolean;
     armazenamentoSegredo: string;
@@ -97,7 +97,6 @@ export type ParametrosComerciaisResposta = {
     enderecoFiscal: unknown;
   };
 };
-
 export type AtualizarParametrosComerciaisDto = {
   diasOrcamentoSemMovimentacao?: number;
   diasChecklistPendente?: number;
@@ -107,7 +106,11 @@ export type AtualizarParametrosComerciaisDto = {
   validadeOrcamentoDias?: number | null;
   descontoMaximoPercentual?: number | null;
   modelosPagamentoHabilitados?: string[];
-  motivosPerda?: Array<{ codigo: string; rotulo: string; exigeDescricao: boolean }>;
+  motivosPerda?: Array<{
+    codigo: string;
+    rotulo: string;
+    exigeDescricao: boolean;
+  }>;
   regimeTributario?: string | null;
   naturezaOperacao?: string | null;
   cfopPadrao?: string | null;
@@ -116,12 +119,14 @@ export type AtualizarParametrosComerciaisDto = {
   tratamentoSt?: string | null;
   informacoesComplementaresNfe?: string | null;
 };
-
 export type CatalogoPermissoes = {
   chaves: string[];
-  grupos: Array<{ id: string; rotulo: string; chaves: string[] }>;
+  grupos: Array<{
+    id: string;
+    rotulo: string;
+    chaves: string[];
+  }>;
 };
-
 export type PermissoesUsuarioResposta = {
   usuario: Usuario;
   concedidas: string[];
@@ -131,14 +136,12 @@ export type PermissoesUsuarioResposta = {
   veTodosNegocios: boolean;
   ultimoConjuntoId: string | null;
 };
-
 export type ConjuntoPermissao = {
   id: string;
   empresaId: string;
   nome: string;
   chaves: string[];
 };
-
 export type RegistroAuditoriaLista = {
   id: string;
   origem: 'OPERACIONAL' | 'PLATAFORMA';
@@ -150,12 +153,10 @@ export type RegistroAuditoriaLista = {
   entidadeId: string;
   criadoEm: string;
 };
-
 export type RegistroAuditoriaDetalhe = RegistroAuditoriaLista & {
   anterior: unknown;
   posterior: unknown;
 };
-
 export type ListaAuditoria = {
   dados: RegistroAuditoriaLista[];
   paginacao: {
@@ -165,7 +166,6 @@ export type ListaAuditoria = {
     totalPaginas: number;
   };
 };
-
 export const servicoAuditoria = {
   listar(filtros: {
     pagina?: number;
@@ -180,14 +180,15 @@ export const servicoAuditoria = {
   },
   async obter(
     id: string,
-    opts?: { origem?: 'OPERACIONAL' | 'PLATAFORMA' },
+    opts?: {
+      origem?: 'OPERACIONAL' | 'PLATAFORMA';
+    },
   ): Promise<RegistroAuditoriaDetalhe> {
     return desembrulhar<RegistroAuditoriaDetalhe>(
       await http.get(`/auditoria/${id}`, opts?.origem ? { origem: opts.origem } : undefined),
     );
   },
 };
-
 export const servicoEquipe = {
   async listar(): Promise<Usuario[]> {
     return desembrulhar<Usuario[]>(await http.get('/usuarios'));
@@ -238,7 +239,6 @@ export const servicoEquipe = {
     );
   },
 };
-
 export const servicoCategorias = {
   async listar(): Promise<Categoria[]> {
     return desembrulhar<Categoria[]>(await http.get('/categorias'));
@@ -253,7 +253,6 @@ export const servicoCategorias = {
     return http.delete(`/categorias/${id}`);
   },
 };
-
 export const servicoFunil = {
   async listar(): Promise<EtapaFunil[]> {
     return desembrulhar<EtapaFunil[]>(await http.get('/funil/etapas'));
@@ -264,14 +263,18 @@ export const servicoFunil = {
   async atualizar(id: string, dados: Partial<EtapaFunil>): Promise<EtapaFunil> {
     return desembrulhar<EtapaFunil>(await http.patch(`/funil/etapas/${id}`, dados));
   },
-  reordenar(etapas: { id: string; ordem: number }[]): Promise<void> {
+  reordenar(
+    etapas: {
+      id: string;
+      ordem: number;
+    }[],
+  ): Promise<void> {
     return http.post('/funil/etapas/reordenar', { etapas });
   },
   excluir(id: string, etapaDestinoId: string): Promise<void> {
     return http.delete(`/funil/etapas/${id}`, { etapaDestinoId });
   },
 };
-
 export const servicoCamposPersonalizados = {
   async listar(entidade?: string): Promise<CampoPersonalizado[]> {
     return desembrulhar<CampoPersonalizado[]>(
@@ -290,7 +293,6 @@ export const servicoCamposPersonalizados = {
     return http.delete(`/campos-personalizados/${id}`);
   },
 };
-
 /** Converte uma conexão do WhatsApp em um resumo de status para a UI. */
 function mapearStatus(conexao: ConexaoWhatsApp): StatusWhatsApp {
   return {
@@ -301,7 +303,6 @@ function mapearStatus(conexao: ConexaoWhatsApp): StatusWhatsApp {
     atualizadoEm: conexao.atualizadoEm ?? conexao.conectadoEm ?? null,
   };
 }
-
 const STATUS_DESCONECTADO: StatusWhatsApp = {
   provedor: 'MOCK',
   status: StatusConexaoWhatsApp.DESCONECTADO,
@@ -309,7 +310,6 @@ const STATUS_DESCONECTADO: StatusWhatsApp = {
   qrCode: null,
   atualizadoEm: null,
 };
-
 export const servicoWhatsApp = {
   async listarConexoes(): Promise<ConexaoWhatsApp[]> {
     return desembrulhar<ConexaoWhatsApp[]>(await http.get('/whatsapp/conexoes'));
@@ -358,13 +358,15 @@ export const servicoWhatsApp = {
     await http.delete(`/whatsapp/conexoes/${conexao.id}`);
     return { ...mapearStatus(conexao), status: StatusConexaoWhatsApp.DESCONECTADO, qrCode: null };
   },
-  async simularMensagem(dados: {
-    telefone: string;
-    nome?: string;
-    texto: string;
-  }): Promise<{ conversaId: string; respostasBot: number; transferido: boolean }> {
-    return desembrulhar<{ conversaId: string; respostasBot: number; transferido: boolean }>(
-      await http.post('/whatsapp/simulador/mensagem', dados),
-    );
+  async simularMensagem(dados: { telefone: string; nome?: string; texto: string }): Promise<{
+    conversaId: string;
+    respostasBot: number;
+    transferido: boolean;
+  }> {
+    return desembrulhar<{
+      conversaId: string;
+      respostasBot: number;
+      transferido: boolean;
+    }>(await http.post('/whatsapp/simulador/mensagem', dados));
   },
 };

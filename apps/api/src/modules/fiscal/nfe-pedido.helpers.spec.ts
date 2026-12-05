@@ -18,7 +18,7 @@ const base: ParametrosFiscaisNfe = {
   informacoesComplementaresNfe: null,
 };
 
-describe('ECOL-24 parâmetros fiscais (P3)', () => {
+describe('parâmetros fiscais (P3)', () => {
   it('não inventa CFOP/regime quando config vazia', () => {
     const p = lerParametrosFiscais({});
     expect(p.cfopPadrao).toBeNull();
@@ -48,7 +48,7 @@ describe('ECOL-24 parâmetros fiscais (P3)', () => {
     ).toBe(true);
   });
 
-  it('ECOL-28b: lê tratamentoSt/informacoesComplementaresNfe sem exigir para completude', () => {
+  it('lê tratamentoSt/informacoesComplementaresNfe sem exigir para completude', () => {
     const p = lerParametrosFiscais({
       tratamentoSt: '  Texto ST do contador  ',
       informacoesComplementaresNfe: 'Info complementar',
@@ -68,12 +68,12 @@ describe('ECOL-24 parâmetros fiscais (P3)', () => {
     ).toBe(true);
   });
 
-  it('ECOL-28b: schemas de CC-e e e-mail', () => {
+  it('schemas de CC-e e e-mail', () => {
     expect(cartaCorrecaoNfSchema.safeParse({ correcao: 'curto' }).success).toBe(false);
     expect(cartaCorrecaoNfSchema.safeParse({ correcao: 'x'.repeat(1001) }).success).toBe(false);
-    expect(cartaCorrecaoNfSchema.safeParse({ correcao: 'Correcao com mais de quinze' }).success).toBe(
-      true,
-    );
+    expect(
+      cartaCorrecaoNfSchema.safeParse({ correcao: 'Correcao com mais de quinze' }).success,
+    ).toBe(true);
     expect(enviarEmailNfSchema.safeParse({ emails: [] }).success).toBe(false);
     expect(enviarEmailNfSchema.safeParse({ emails: ['invalido'] }).success).toBe(false);
     expect(

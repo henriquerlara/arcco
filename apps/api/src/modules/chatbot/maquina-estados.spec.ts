@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { IntencaoChatbot, type ChatbotConfig, type EstadoBot } from '@arcco/contratos';
 import { avancarChatbot, FLUXO } from './maquina-estados';
-import { SAUDACAO_PADRAO, OPCAO_INVALIDA } from './mensagens-ecolume';
+import { SAUDACAO_PADRAO, OPCAO_INVALIDA } from './mensagens-comerciais';
 
 const config: ChatbotConfig = {
   ativo: true,
-  nome: 'Assistente Ecolume',
+  nome: 'Assistente Comercial',
   mensagemInicial: '',
   mensagemForaHorario: 'Estamos fora do horario.',
   mensagemTransferencia: 'Transferindo.',
@@ -22,7 +22,7 @@ const base = {
   emHorario: true,
 };
 
-describe('avancarChatbot - menu Ecolume v8', () => {
+describe('avancarChatbot - menu comercial', () => {
   it('mostra saudacao oficial e menu 1-5 na primeira interacao', () => {
     const saida = avancarChatbot({ ...base, texto: 'oi', estado: estadoVazio });
     expect(saida.acao).toBe('NENHUMA');

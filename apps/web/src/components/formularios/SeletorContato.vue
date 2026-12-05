@@ -8,6 +8,7 @@ import {
   ComboboxEmpty,
   ComboboxInput,
   ComboboxItem,
+  ComboboxPortal,
   ComboboxRoot,
   ComboboxTrigger,
   ComboboxViewport,
@@ -15,44 +16,41 @@ import {
 import { Check, ChevronsUpDown, Search } from 'lucide-vue-next';
 import { servicoContatos } from '@/services';
 import { formatarTelefone } from '@/composables/formatadores';
-
 const props = defineProps<{
   modelValue?: string | null;
   placeholder?: string;
   invalido?: boolean;
-  /** Filtra só parceiros (ECOL-10/11). */
+  /** Nome já conhecido do contato selecionado (evita seletor vazio na edição). */
+  rotuloInicial?: string | null;
+  /** Filtra só parceiros (). */
   somenteParceiros?: boolean;
 }>();
-
 const emit = defineEmits<{
   (e: 'update:modelValue', valor: string | null): void;
-  (e: 'selecionado', contato: { id: string; nome: string }): void;
+  (
+    e: 'selecionado',
+    contato: {
+      id: string;
+      nome: string;
+    },
+  ): void;
 }>();
-
 const busca = ref('');
 const buscaDebounced = refDebounced(busca, 300);
-const rotuloSelecionado = ref<string>('');
-
+const rotuloSelecionado = ref<string>(props.rotuloInicial?.trim() || '');
 const { data, isFetching } = useQuery({
-  queryKey: computed(() => [
-    'contatos',
-    'seletor',
-    buscaDebounced.value,
-    props.somenteParceiros,
-  ]),
+  queryKey: computed(() => ['contatos', 'seletor', buscaDebounced.value, props.somenteParceiros]),
   queryFn: () =>
     servicoContatos.listar({
       busca: buscaDebounced.value || undefined,
       porPagina: 20,
       parceiro: props.somenteParceiros ? 'true' : undefined,
     }),
-  staleTime: 30_000,
+  staleTime: 30000,
 });
-
 function semAcento(valor: string) {
   return valor.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR');
 }
-
 const opcoes = computed(() => {
   const lista = data.value?.dados ?? [];
   const termo = semAcento(busca.value.trim());
@@ -67,12 +65,10 @@ const opcoes = computed(() => {
     return telefone.includes(digitos);
   });
 });
-
 /** A lista já vem filtrada pela API; o filtro do combobox compara o id e escondia todo resultado. */
 function manterOpcoes<T>(lista: T): T {
   return lista;
 }
-
 const selecionado = computed({
   get: () => props.modelValue ?? '',
   set: (v: string) => {
@@ -84,12 +80,35 @@ const selecionado = computed({
     }
   },
 });
-
+watch(
+  () => props.rotuloInicial,
+  (nome) => {
+    if (nome?.trim() && props.modelValue) rotuloSelecionado.value = nome.trim();
+  },
+);
 watch(
   () => props.modelValue,
-  (v) => {
-    if (!v) rotuloSelecionado.value = '';
+  async (v) => {
+    if (!v) {
+      rotuloSelecionado.value = '';
+      return;
+    }
+    if (rotuloSelecionado.value) return;
+    if (props.rotuloInicial?.trim()) {
+      rotuloSelecionado.value = props.rotuloInicial.trim();
+      return;
+    }
+    const naLista = opcoes.value.find((o) => o.id === v);
+    if (naLista) {
+      rotuloSelecionado.value = naLista.nome;
+      return;
+    }
+    try {
+      const c = await servicoContatos.obter(v);
+      if (props.modelValue === v) rotuloSelecionado.value = c.nome;
+    } catch {}
   },
+  { immediate: true },
 );
 </script>
 
@@ -107,19 +126,21 @@ watch(
       <ComboboxTrigger
         class="flex h-full w-full items-center justify-between gap-2 bg-transparent px-3 text-left outline-none"
       >
-        <span v-if="rotuloSelecionado" class="truncate text-texto">{{ rotuloSelecionado }}</span>
-        <span v-else class="truncate text-texto-secundario/70">
+        <span v-if="rotuloSelecionado" class="truncate text-texto">{{ rotuloSelecionado }}</span
+        ><span v-else class="truncate text-texto-secundario/70">
           {{ placeholder ?? 'Buscar pessoa…' }}
         </span>
         <ChevronsUpDown class="size-4 shrink-0 text-texto-secundario" />
       </ComboboxTrigger>
     </ComboboxAnchor>
 
-    <ComboboxContent
-      position="popper"
-      :side-offset="4"
-      class="z-50 max-h-72 w-[--radix-popper-anchor-width] overflow-hidden rounded-md border border-borda bg-branco shadow-flutuante animate-fade-in"
-    >
+    <ComboboxPortal>
+      <ComboboxContent
+        position="popper"
+        :side-offset="4"
+        :collision-padding="8"
+        class="z-[60] max-h-72 w-[--radix-popper-anchor-width] overflow-hidden rounded-md border border-borda bg-branco shadow-flutuante animate-fade-in"
+      >
         <div class="flex items-center gap-2 border-b border-borda px-3">
           <Search class="size-4 text-texto-secundario" />
           <ComboboxInput
@@ -127,7 +148,7 @@ watch(
             placeholder="Digite o nome ou telefone"
           />
         </div>
-        <ComboboxViewport class="p-1">
+        <ComboboxViewport class="max-h-60 overflow-y-auto p-1">
           <ComboboxEmpty class="px-3 py-6 text-center text-sm text-texto-secundario">
             {{ isFetching ? 'Buscando…' : 'Nenhuma pessoa encontrada.' }}
           </ComboboxEmpty>
@@ -146,6 +167,7 @@ watch(
             <Check v-if="selecionado === contato.id" class="size-4 text-dourado-hover" />
           </ComboboxItem>
         </ComboboxViewport>
-    </ComboboxContent>
+      </ComboboxContent>
+    </ComboboxPortal>
   </ComboboxRoot>
 </template>

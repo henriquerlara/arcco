@@ -9,6 +9,7 @@ const props = defineProps<{
   placeholder?: string;
   incluirVazio?: boolean;
   rotuloVazio?: string;
+  invalido?: boolean;
 }>();
 
 const emit = defineEmits<{ (e: 'update:modelValue', valor: string | null): void }>();
@@ -38,5 +39,6 @@ const valor = computed({
     v-model="valor"
     :opcoes="opcoes"
     :placeholder="placeholder ?? 'Selecione um responsável'"
+    :invalido="invalido"
   />
 </template>

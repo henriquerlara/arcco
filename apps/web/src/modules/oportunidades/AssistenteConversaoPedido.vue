@@ -6,27 +6,32 @@ import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 import { servicoPedidos, type PreviewConversao } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { formatarMoeda } from '@/composables/formatadores';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
-
+import { ROTULO_MODELO_PAGAMENTO, opcoesDe, rotuloStatusOrcamento } from '@/composables/rotulos';
 const props = defineProps<{
   aberto: boolean;
   orcamentoId: string | null;
 }>();
-
 const emit = defineEmits<{
   (e: 'fechar'): void;
-  (e: 'convertido', pedido: { id: string; numero: string }): void;
+  (
+    e: 'convertido',
+    pedido: {
+      id: string;
+      numero: string;
+    },
+  ): void;
 }>();
-
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
 const podeConverter = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.CONVERTER_PEDIDO),
 );
-
 const passo = ref(1);
 const carregando = ref(false);
 const confirmando = ref(false);
@@ -36,21 +41,51 @@ const parcelas = ref(2);
 const percentualSinal = ref(50);
 const substituirIds = ref<string[]>([]);
 const linhasPersonalizadas = ref([{ forma: 'Pix', valor: 0, recebido: true }]);
-
-const modelos = [
-  { valor: ModeloPagamentoPedido.PIX_AVISTA, rotulo: 'Pix à vista' },
-  { valor: ModeloPagamentoPedido.CARTAO_CREDITO, rotulo: 'Cartão de crédito' },
-  { valor: ModeloPagamentoPedido.CARTAO_DEBITO, rotulo: 'Cartão de débito' },
-  { valor: ModeloPagamentoPedido.SINAL_RESTANTE_ENTREGA, rotulo: 'Sinal + restante na entrega' },
-  { valor: ModeloPagamentoPedido.SINAL_BOLETOS, rotulo: 'Sinal + boletos' },
-  { valor: ModeloPagamentoPedido.PERSONALIZADO, rotulo: 'Personalizado' },
-];
-
+const modelos = opcoesDe(ROTULO_MODELO_PAGAMENTO);
+const erros = criarErrosFormulario();
+const usaParcelas = computed(
+  () =>
+    modelo.value === ModeloPagamentoPedido.CARTAO_CREDITO ||
+    modelo.value === ModeloPagamentoPedido.SINAL_BOLETOS,
+);
+const usaSinal = computed(
+  () =>
+    modelo.value === ModeloPagamentoPedido.SINAL_RESTANTE_ENTREGA ||
+    modelo.value === ModeloPagamentoPedido.SINAL_BOLETOS,
+);
+function validarPagamento(): boolean {
+  limparErros(erros);
+  if (usaParcelas.value) {
+    const n = Number(parcelas.value);
+    if (!Number.isInteger(n) || n < 1 || n > 48) {
+      erros.parcelas = 'Informe um número inteiro entre 1 e 48';
+    }
+  }
+  if (usaSinal.value) {
+    const n = Number(percentualSinal.value);
+    if (!Number.isFinite(n) || n < 1 || n > 99) {
+      erros.percentualSinal = 'Informe um percentual entre 1 e 99';
+    }
+  }
+  if (modelo.value === ModeloPagamentoPedido.PERSONALIZADO) {
+    linhasPersonalizadas.value.forEach((l, i) => {
+      if (!l.forma.trim()) erros[`forma-${i}`] = 'Informe a forma de pagamento';
+      const v = Number(l.valor);
+      if (!Number.isFinite(v) || v < 0) erros[`valor-${i}`] = 'Informe um valor válido';
+    });
+  }
+  return !temErros(erros);
+}
+function continuar() {
+  if (passo.value === 2 && !validarPagamento()) return;
+  passo.value += 1;
+}
 watch(
   () => [props.aberto, props.orcamentoId] as const,
   async ([aberto, id]) => {
     if (!aberto || !id) return;
     passo.value = 1;
+    limparErros(erros);
     substituirIds.value = [];
     modelo.value = ModeloPagamentoPedido.PIX_AVISTA;
     carregando.value = true;
@@ -67,7 +102,6 @@ watch(
     }
   },
 );
-
 function toggleSubstituir(id: string) {
   if (substituirIds.value.includes(id)) {
     substituirIds.value = substituirIds.value.filter((x) => x !== id);
@@ -75,9 +109,12 @@ function toggleSubstituir(id: string) {
     substituirIds.value = [...substituirIds.value, id];
   }
 }
-
 async function confirmar() {
   if (!props.orcamentoId || !podeConverter.value) return;
+  if (!validarPagamento()) {
+    passo.value = 2;
+    return;
+  }
   confirmando.value = true;
   try {
     const ped = await servicoPedidos.converter({
@@ -128,7 +165,9 @@ async function confirmar() {
       </p>
 
       <div v-if="passo === 1" class="space-y-3">
-        <p class="text-sm font-medium text-texto">Confirme itens e estoque</p>
+        <p class="text-sm font-medium text-texto">
+          {{ auth.temModulo('estoque') ? 'Confirme itens e estoque' : 'Confirme os itens' }}
+        </p>
         <ul class="max-h-56 space-y-2 overflow-auto text-sm">
           <li
             v-for="item in preview.orcamento.itens"
@@ -145,7 +184,10 @@ async function confirmar() {
             >
               Saldo previsto {{ item.saldoPrevisto }} (negativo permitido)
             </p>
-            <p v-else-if="!item.produtoId" class="mt-0.5 text-xs text-texto-secundario">
+            <p
+              v-else-if="auth.temModulo('estoque') && !item.produtoId"
+              class="mt-0.5 text-xs text-texto-secundario"
+            >
               Item avulso — sem baixa
             </p>
             <p v-else-if="!item.controlaEstoque" class="mt-0.5 text-xs text-texto-secundario">
@@ -154,41 +196,54 @@ async function confirmar() {
           </li>
         </ul>
       </div>
-
       <div v-else-if="passo === 2" class="space-y-3">
         <p class="text-sm font-medium text-texto">Modelo de pagamento</p>
         <div>
           <Label>Modelo</Label>
           <Select v-model="modelo" :opcoes="modelos" />
         </div>
-        <div
-          v-if="
-            modelo === ModeloPagamentoPedido.CARTAO_CREDITO ||
-            modelo === ModeloPagamentoPedido.SINAL_BOLETOS
-          "
-        >
-          <Label>{{
+        <div v-if="usaParcelas" class="space-y-1.5">
+          <Label obrigatorio>{{
             modelo === ModeloPagamentoPedido.SINAL_BOLETOS ? 'Qtd. boletos' : 'Parcelas'
           }}</Label>
-          <Input v-model.number="parcelas" type="number" min="1" max="48" />
+          <Input
+            v-model.number="parcelas"
+            type="number"
+            min="1"
+            max="48"
+            :invalido="!!erros.parcelas"
+          />
+          <MensagemErro :mensagem="erros.parcelas" />
         </div>
-        <div
-          v-if="
-            modelo === ModeloPagamentoPedido.SINAL_RESTANTE_ENTREGA ||
-            modelo === ModeloPagamentoPedido.SINAL_BOLETOS
-          "
-        >
-          <Label>Sinal (%)</Label>
-          <Input v-model.number="percentualSinal" type="number" min="1" max="99" />
+        <div v-if="usaSinal" class="space-y-1.5">
+          <Label obrigatorio>Sinal (%)</Label>
+          <Input
+            v-model.number="percentualSinal"
+            type="number"
+            min="1"
+            max="99"
+            :invalido="!!erros.percentualSinal"
+          />
+          <MensagemErro :mensagem="erros.percentualSinal" />
         </div>
         <div v-if="modelo === ModeloPagamentoPedido.PERSONALIZADO" class="space-y-2">
-          <div
-            v-for="(l, i) in linhasPersonalizadas"
-            :key="i"
-            class="grid grid-cols-2 gap-2"
-          >
-            <Input v-model="l.forma" placeholder="Forma" />
-            <Input v-model.number="l.valor" type="number" min="0" step="0.01" />
+          <div v-for="(l, i) in linhasPersonalizadas" :key="i" class="grid grid-cols-2 gap-2">
+            <div class="space-y-1.5">
+              <Label obrigatorio>Forma</Label>
+              <Input v-model="l.forma" placeholder="Forma" :invalido="!!erros[`forma-${i}`]" />
+              <MensagemErro :mensagem="erros[`forma-${i}`]" />
+            </div>
+            <div class="space-y-1.5">
+              <Label obrigatorio>Valor</Label>
+              <Input
+                v-model.number="l.valor"
+                type="number"
+                min="0"
+                step="0.01"
+                :invalido="!!erros[`valor-${i}`]"
+              />
+              <MensagemErro :mensagem="erros[`valor-${i}`]" />
+            </div>
           </div>
           <Button
             variante="contorno"
@@ -202,12 +257,20 @@ async function confirmar() {
             Soma diferente do total apenas avisa — não bloqueia.
           </p>
         </div>
-        <div v-if="preview.comissao" class="rounded border border-borda p-2 text-sm">
-          Comissão prevista (RT {{ preview.comissao.rtPercentual }}% sobre total):
-          {{ formatarMoeda(preview.comissao.valorComissao) }}
+        <div
+          v-for="(c, i) in preview.comissoes?.length
+            ? preview.comissoes
+            : preview.comissao
+              ? [preview.comissao]
+              : []"
+          :key="i"
+          class="rounded border border-borda p-2 text-sm"
+        >
+          Comissão {{ (preview.comissoes?.length ?? 0) > 1 ? i + 1 : '' }} prevista (RT
+          {{ c.rtPercentual }}% sobre total):
+          {{ formatarMoeda(c.valorComissao) }}
         </div>
       </div>
-
       <div v-else-if="passo === 3" class="space-y-3">
         <p class="text-sm font-medium text-texto">Outros orçamentos abertos</p>
         <p class="text-xs text-texto-secundario">
@@ -224,18 +287,25 @@ async function confirmar() {
               :checked="substituirIds.includes(o.id)"
               @change="toggleSubstituir(o.id)"
             />
-            <span>{{ o.numero }} · {{ formatarMoeda(o.total) }} · {{ o.status }}</span>
+            <span
+              >{{ o.numero }} · {{ formatarMoeda(o.total) }} ·
+              {{ rotuloStatusOrcamento(o.status) }}</span
+            >
           </li>
         </ul>
         <p v-else class="text-sm text-texto-secundario">Não há outros orçamentos abertos.</p>
       </div>
-
       <div v-else class="space-y-2 text-sm">
         <p class="font-medium text-texto">Confirmar conversão</p>
         <p>
-          Será criado o pedido a partir de {{ preview.orcamento.numero }}, com baixa de estoque
-          (quando aplicável), pagamentos, checklist
-          <template v-if="preview.comissao"> e comissão</template>.
+          Será criado o pedido a partir de {{ preview.orcamento.numero }}, com pagamentos e
+          checklist
+          <template v-if="auth.temModulo('estoque')"
+            >e baixa de estoque (quando aplicável)</template
+          >
+          <template v-if="(preview.comissoes?.length ?? 0) > 0 || preview.comissao">
+            e {{ (preview.comissoes?.length ?? 0) > 1 ? 'comissões' : 'comissão' }} </template
+          >.
         </p>
         <p v-if="substituirIds.length" class="text-texto-secundario">
           {{ substituirIds.length }} orçamento(s) marcado(s) como Substituído.
@@ -255,14 +325,8 @@ async function confirmar() {
           <Button variante="contorno" type="button" :disabled="confirmando" @click="emit('fechar')">
             Cancelar
           </Button>
-          <Button
-            v-if="passo < 4"
-            type="button"
-            @click="passo += 1"
-          >
-            Continuar
-          </Button>
-          <Button
+          <Button v-if="passo < 4" type="button" @click="continuar"> Continuar </Button
+          ><Button
             v-else
             type="button"
             :carregando="confirmando"

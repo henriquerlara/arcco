@@ -5,7 +5,7 @@ import type {
   MovimentacaoEstoqueGlobal,
   ResumoEstoque,
   GrupoListaCompra,
-  ProdutoEstoqueEcolume,
+  ProdutoEstoqueComercial,
 } from '@/types';
 import { desembrulhar, http } from './http';
 
@@ -15,13 +15,15 @@ export const servicoProdutos = {
       await http.get('/produtos', apenasAtivos ? { ativos: '1' } : undefined),
     );
   },
-  async listarEstoque(filtros: {
-    busca?: string;
-    criticos?: boolean;
-    fornecedorId?: string;
-    status?: string;
-  } = {}): Promise<Produto[] | ProdutoEstoqueEcolume[]> {
-    return desembrulhar<Produto[] | ProdutoEstoqueEcolume[]>(
+  async listarEstoque(
+    filtros: {
+      busca?: string;
+      criticos?: boolean;
+      fornecedorId?: string;
+      status?: string;
+    } = {},
+  ): Promise<Produto[] | ProdutoEstoqueComercial[]> {
+    return desembrulhar<Produto[] | ProdutoEstoqueComercial[]>(
       await http.get('/produtos/estoque', {
         ...(filtros.busca ? { busca: filtros.busca } : {}),
         ...(filtros.criticos ? { criticos: '1' } : {}),
@@ -33,14 +35,16 @@ export const servicoProdutos = {
   async resumoEstoque(): Promise<ResumoEstoque> {
     return desembrulhar<ResumoEstoque>(await http.get('/produtos/estoque/resumo'));
   },
-  async listarMovimentacoesEstoque(filtros: {
-    produtoId?: string;
-    tipo?: string;
-    de?: string;
-    ate?: string;
-    usuarioId?: string;
-    limite?: number;
-  } = {}): Promise<MovimentacaoEstoqueGlobal[]> {
+  async listarMovimentacoesEstoque(
+    filtros: {
+      produtoId?: string;
+      tipo?: string;
+      de?: string;
+      ate?: string;
+      usuarioId?: string;
+      limite?: number;
+    } = {},
+  ): Promise<MovimentacaoEstoqueGlobal[]> {
     return desembrulhar<MovimentacaoEstoqueGlobal[]>(
       await http.get('/produtos/estoque/movimentacoes', {
         ...(filtros.produtoId ? { produtoId: filtros.produtoId } : {}),
@@ -59,9 +63,7 @@ export const servicoProdutos = {
     return desembrulhar<Produto>(await http.get(`/produtos/${id}`));
   },
   async movimentacoes(id: string): Promise<MovimentacaoEstoque[]> {
-    return desembrulhar<MovimentacaoEstoque[]>(
-      await http.get(`/produtos/${id}/movimentacoes`),
-    );
+    return desembrulhar<MovimentacaoEstoque[]>(await http.get(`/produtos/${id}/movimentacoes`));
   },
   async criar(dados: Partial<Produto> & { saldoInicial?: number }): Promise<Produto> {
     return desembrulhar<Produto>(await http.post('/produtos', dados));
@@ -138,7 +140,7 @@ export const servicoOrcamentos = {
   async marcarEnviado(id: string): Promise<Orcamento> {
     return desembrulhar<Orcamento>(await http.post(`/orcamentos/${id}/marcar-enviado`));
   },
-  /** §16.2 — exclui orçamento em RASCUNHO (exige EXCLUIR_ORCAMENTO_RASCUNHO). */
+  /** Exclui orçamento em RASCUNHO (exige EXCLUIR_ORCAMENTO_RASCUNHO). */
   async excluir(id: string): Promise<{ ok: true }> {
     return desembrulhar<{ ok: true }>(await http.delete(`/orcamentos/${id}`));
   },

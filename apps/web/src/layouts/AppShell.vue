@@ -11,6 +11,14 @@ const interfaceStore = useInterfaceStore();
 const rota = useRoute();
 
 const semPadding = computed(() => rota.meta.semPadding === true);
+const tituloPagina = computed(() => {
+  const encontrada = [...rota.matched].reverse().find((item) => {
+    const meta = item.meta as { titulo?: unknown };
+    return typeof meta.titulo === 'string';
+  });
+  const titulo = (encontrada?.meta as { titulo?: string } | undefined)?.titulo;
+  return titulo || 'Arcco';
+});
 
 watch(
   () => rota.fullPath,
@@ -43,7 +51,7 @@ watch(
     <div class="flex min-w-0 flex-1 flex-col">
       <!-- Barra mobile -->
       <div
-        class="flex h-16 items-center gap-3 border-b border-borda/80 bg-branco/95 px-4 backdrop-blur md:hidden"
+        class="relative z-30 flex h-16 items-center gap-3 border-b border-borda/80 bg-branco/95 px-4 backdrop-blur md:hidden"
       >
         <button
           class="rounded-md border border-borda/80 p-2 text-carvao hover:bg-marfim"
@@ -58,9 +66,14 @@ watch(
       </div>
 
       <div
-        class="hidden h-14 items-center justify-end border-b border-borda/60 bg-branco/80 px-8 backdrop-blur md:flex xl:px-10"
+        class="relative z-30 hidden h-[88px] items-center gap-4 border-b border-borda/60 bg-branco/80 px-8 backdrop-blur md:flex xl:px-10"
       >
-        <SinoAgenda />
+        <div class="min-w-0">
+          <p class="truncate text-xl font-semibold tracking-tight text-carvao">{{ tituloPagina }}</p>
+        </div>
+        <div class="ml-auto shrink-0">
+          <SinoAgenda />
+        </div>
       </div>
 
       <main

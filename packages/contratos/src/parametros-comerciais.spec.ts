@@ -7,7 +7,7 @@ import {
   validarPrecoDentroDoDescontoMaximo,
 } from './parametros-comerciais.js';
 
-describe('ECOL-02 parametros comerciais', () => {
+describe('parametros comerciais', () => {
   it('defaults corretos (desconto max null, RT 10, prazos 7, base TOTAL_PEDIDO)', () => {
     const p = parametrosComerciaisPadrao();
     expect(p.diasOrcamentoSemMovimentacao).toBe(7);
@@ -45,7 +45,7 @@ describe('ECOL-02 parametros comerciais', () => {
   });
 });
 
-describe('ECOL-02 desconto sobre sugerido', () => {
+describe('desconto sobre sugerido', () => {
   it('percentualDescontoSobreSugerido', () => {
     expect(percentualDescontoSobreSugerido(100, 90)).toBeCloseTo(10, 5);
     expect(percentualDescontoSobreSugerido(100, 100)).toBe(0);

@@ -42,7 +42,7 @@ export class ContatosController {
     );
   }
 
-  /** ECOL-10b — declarada antes de `:id`. */
+  /** declarada antes de `:id`. */
   @Get('comissoes')
   listarComissoes(
     @EmpresaAtual() empresaId: string,

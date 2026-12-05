@@ -7,7 +7,7 @@ export const decisaoItemNotaEntradaSchema = z.object({
   produtoId: z.string().uuid().optional().nullable(),
   descricaoComercial: z.string().max(500).optional().nullable(),
   controlaEstoque: z.boolean().optional(),
-  /** Obrigatório quando a regra ECOL-05 exige (saldo > 0 sem custo médio). */
+  /** Obrigatório quando a regra exige (saldo > 0 sem custo médio). */
   custoReferenciaSaldo: z.number().min(0).optional().nullable(),
 });
 

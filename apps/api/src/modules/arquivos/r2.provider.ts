@@ -25,7 +25,7 @@ export class R2StorageProvider implements StorageProvider {
     },
   });
 
-  async salvar(arquivo: ArquivoParaSalvar): Promise<{ caminho: string; url?: string }> {
+  async salvar(arquivo: ArquivoParaSalvar): Promise<{ caminho: string }> {
     await this.cliente.send(
       new PutObjectCommand({
         Bucket: this.env.R2_BUCKET,
@@ -54,8 +54,6 @@ export class R2StorageProvider implements StorageProvider {
   }
 
   async remover(caminho: string): Promise<void> {
-    await this.cliente.send(
-      new DeleteObjectCommand({ Bucket: this.env.R2_BUCKET, Key: caminho }),
-    );
+    await this.cliente.send(new DeleteObjectCommand({ Bucket: this.env.R2_BUCKET, Key: caminho }));
   }
 }

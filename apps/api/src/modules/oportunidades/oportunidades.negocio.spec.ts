@@ -4,9 +4,7 @@ import {
   NaturezaPessoa,
   OrigemNegocio,
   PrioridadeOportunidade,
-  TipoContato,
   TipoEtapaFunil,
-  TipoParceiro,
 } from '@arcco/contratos';
 import { OportunidadesService } from './oportunidades.service';
 import { AppError } from '../../common/erros/erros';
@@ -17,7 +15,6 @@ import type { ContatosService } from '../contatos/contatos.service';
 import type { EventosService } from '../eventos/eventos.service';
 import type { PermissoesService } from '../permissoes/permissoes.service';
 import type { ProdutosService } from '../produtos/produtos.service';
-
 type ContatoFake = {
   id: string;
   empresaId: string;
@@ -25,7 +22,6 @@ type ContatoFake = {
   ehParceiro: boolean;
   rtPadrao: number | null;
 };
-
 type OppFake = Record<string, unknown> & {
   id: string;
   empresaId: string;
@@ -38,8 +34,7 @@ type OppFake = Record<string, unknown> & {
   responsavelId: string | null;
   etapaId: string;
 };
-
-function montar(ecolume: boolean) {
+function montar() {
   const contatos: ContatoFake[] = [
     {
       id: 'cli-1',
@@ -67,7 +62,6 @@ function montar(ecolume: boolean) {
     ativo: true,
   };
   let seq = 0;
-
   const prisma = {
     contato: {
       findFirst: async ({ where }: { where: Record<string, unknown> }) =>
@@ -82,13 +76,26 @@ function montar(ecolume: boolean) {
       findFirst: async ({
         where,
       }: {
-        where: { empresaId?: string; chaveSistema?: string; id?: string; ativo?: boolean };
+        where: {
+          empresaId?: string;
+          chaveSistema?: string;
+          id?: string;
+          ativo?: boolean;
+        };
       }) => {
         if (where.id && where.id === etapa.id) return etapa;
         if (where.chaveSistema && where.chaveSistema !== etapa.chaveSistema) return null;
         return etapa;
       },
-      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      update: async ({
+        where,
+        data,
+      }: {
+        where: {
+          id: string;
+        };
+        data: Record<string, unknown>;
+      }) => {
         if (where.id === etapa.id) Object.assign(etapa, data);
         return etapa;
       },
@@ -101,7 +108,12 @@ function montar(ecolume: boolean) {
       findFirst: async ({
         where,
       }: {
-        where: { empresaId?: string; codigo?: { startsWith?: string } };
+        where: {
+          empresaId?: string;
+          codigo?: {
+            startsWith?: string;
+          };
+        };
       }) => {
         const lista = opps.filter((o) => o.empresaId === where.empresaId);
         const pref = where.codigo?.startsWith;
@@ -121,10 +133,25 @@ function montar(ecolume: boolean) {
         opps.push(criada);
         return criada;
       },
-      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      update: async ({
+        where,
+        data,
+      }: {
+        where: {
+          id: string;
+        };
+        data: Record<string, unknown>;
+      }) => {
         const alvo = opps.find((o) => o.id === where.id)!;
         Object.assign(alvo, data);
-        return { ...alvo, contato: contatos[0], parceiro: null, etapa, categoria: null, obra: null };
+        return {
+          ...alvo,
+          contato: contatos[0],
+          parceiro: null,
+          etapa,
+          categoria: null,
+          obra: null,
+        };
       },
       findMany: async () => opps,
       count: async () => opps.length,
@@ -137,7 +164,6 @@ function montar(ecolume: boolean) {
     $executeRaw: async () => undefined,
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
   } as unknown as PrismaService;
-
   const contatosServico = {
     criar: async () => {
       const c = {
@@ -151,7 +177,6 @@ function montar(ecolume: boolean) {
       return c;
     },
   } as unknown as ContatosService;
-
   return {
     opps,
     contatos,
@@ -159,8 +184,13 @@ function montar(ecolume: boolean) {
       prisma,
       {
         usuario: {
-          findFirst: async ({ where }: { where: { id: string } }) =>
-            where.id === 'user-1' ? { id: 'user-1', nome: 'Eu', email: 'eu@x' } : null,
+          findFirst: async ({
+            where,
+          }: {
+            where: {
+              id: string;
+            };
+          }) => (where.id === 'user-1' ? { id: 'user-1', nome: 'Eu', email: 'eu@x' } : null),
           findMany: async () => [{ id: 'user-1', nome: 'Eu', email: 'eu@x' }],
         },
       } as unknown as PlatformPrismaService,
@@ -169,15 +199,14 @@ function montar(ecolume: boolean) {
       } as unknown as CamposPersonalizadosService,
       { registrar: async () => undefined } as unknown as EventosService,
       {} as unknown as ProdutosService,
-      { empresaEcolume: async () => ecolume } as unknown as PermissoesService,
+      {} as unknown as PermissoesService,
       contatosServico,
     ),
   };
 }
-
-describe('ECOL-11 Negócio', () => {
+describe('Negócio', () => {
   it('cria NEG direto e via parceiro com RT copiada', async () => {
-    const { servico } = montar(true);
+    const { servico } = montar();
     const direto = await servico.criar(
       'emp',
       {
@@ -194,7 +223,6 @@ describe('ECOL-11 Negócio', () => {
     expect(direto.titulo).toBe('Cliente A — Projeto');
     expect(direto.origemNegocio).toBe(OrigemNegocio.CLIENTE_DIRETO);
     expect(direto.parceiroId).toBeNull();
-
     const via = await servico.criar(
       'emp',
       {
@@ -212,9 +240,8 @@ describe('ECOL-11 Negócio', () => {
     expect(via.parceiroId).toBe('par-1');
     expect(via.rtNegocio).toBe(10);
   });
-
   it('recusa parceiro obrigatório e grava RT do negócio independente do parceiro', async () => {
-    const { servico, contatos } = montar(true);
+    const { servico, contatos } = montar();
     await expect(
       servico.criar(
         'emp',
@@ -228,7 +255,6 @@ describe('ECOL-11 Negócio', () => {
         { usuarioId: 'user-1' },
       ),
     ).rejects.toMatchObject({ codigo: 'PARCEIRO_OBRIGATORIO' });
-
     const neg = await servico.criar(
       'emp',
       {
@@ -247,24 +273,25 @@ describe('ECOL-11 Negócio', () => {
     contatos[1]!.rtPadrao = 99;
     expect(neg.rtNegocio).toBe(12);
   });
-
-  it('legado gera OP- e cadastro mínimo só com flag', async () => {
-    const legado = montar(false);
+  it('todas as empresas usam NEG e o mesmo cadastro mínimo', async () => {
+    const legado = montar();
     const op = await legado.servico.criar(
       'emp',
       {
         contatoId: 'cli-1',
+        origemNegocio: OrigemNegocio.CLIENTE_DIRETO,
+        responsavelId: 'user-1',
+        titulo: 'Cliente — Projeto',
         prioridade: PrioridadeOportunidade.MEDIA,
         dadosPersonalizados: {},
       },
       { usuarioId: 'user-1' },
     );
-    expect(op.codigo).toBe('OP-0001');
-    expect(op.titulo).toBe('OP-0001');
-
-    const ecolume = montar(true);
+    expect(op.codigo).toBe('NEG-0001');
+    expect(op.titulo).toBe('Cliente — Projeto');
+    const comercial = montar();
     await expect(
-      ecolume.servico.criar(
+      comercial.servico.criar(
         'emp',
         {
           clienteMinimo: {
@@ -281,7 +308,6 @@ describe('ECOL-11 Negócio', () => {
         { usuarioId: 'user-1' },
       ),
     ).resolves.toMatchObject({ codigo: 'NEG-0001' });
-
     await expect(
       legado.servico.criar(
         'emp',

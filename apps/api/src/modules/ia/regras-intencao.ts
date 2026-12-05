@@ -40,7 +40,13 @@ const REGRAS: RegraIntencao[] = [
   {
     intencao: IntencaoChatbot.NEGOCIAR_ORCAMENTO,
     peso: 0.8,
-    termos: [/\bdesconto\b/i, /\bnegociar\b/i, /\bcondi[çc][aã]o\b/i, /\bparcelar\b/i, /\bmelhorar o pre[çc]o\b/i],
+    termos: [
+      /\bdesconto\b/i,
+      /\bnegociar\b/i,
+      /\bcondi[çc][aã]o\b/i,
+      /\bparcelar\b/i,
+      /\bmelhorar o pre[çc]o\b/i,
+    ],
   },
   {
     intencao: IntencaoChatbot.AJUSTAR_ORCAMENTO,
@@ -50,7 +56,13 @@ const REGRAS: RegraIntencao[] = [
   {
     intencao: IntencaoChatbot.ACOMPANHAR_SOLICITACAO,
     peso: 0.7,
-    termos: [/\bandamento\b/i, /\bstatus\b/i, /\bacompanhar\b/i, /\bmeu pedido\b/i, /\bprotocolo\b/i],
+    termos: [
+      /\bandamento\b/i,
+      /\bstatus\b/i,
+      /\bacompanhar\b/i,
+      /\bmeu pedido\b/i,
+      /\bprotocolo\b/i,
+    ],
   },
   {
     intencao: IntencaoChatbot.ENTREGA,
@@ -70,7 +82,13 @@ const REGRAS: RegraIntencao[] = [
   {
     intencao: IntencaoChatbot.POS_VENDA,
     peso: 0.6,
-    termos: [/\bgarantia\b/i, /\bdefeito\b/i, /\breclama[çc][aã]o\b/i, /\bassist[eê]ncia\b/i, /\btroca\b/i],
+    termos: [
+      /\bgarantia\b/i,
+      /\bdefeito\b/i,
+      /\breclama[çc][aã]o\b/i,
+      /\bassist[eê]ncia\b/i,
+      /\btroca\b/i,
+    ],
   },
   {
     intencao: IntencaoChatbot.DUVIDA,
@@ -118,7 +136,7 @@ export function classificarIntencaoRegras(texto: string): IntencaoIa {
   return { intencao: melhor.intencao, confianca: melhor.peso };
 }
 
-/** Interpreta escolha do menu principal Ecolume (1–5). */
+/** Interpreta escolha do menu principal Comercial (1–5). */
 export function intencaoPorOpcaoMenu(texto: string): IntencaoChatbot | null {
   const t = texto.trim();
   if (/^1\b/.test(t)) return IntencaoChatbot.VENDAS;

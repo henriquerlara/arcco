@@ -17,23 +17,24 @@ import Skeleton from '@/components/compartilhados/Skeleton.vue';
 import { servicoArquivos, servicoEmpresa } from '@/services';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import { useNotificacao } from '@/composables/useNotificacao';
-
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
+import { useAutofillCep } from '@/composables/useCep';
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
+const erros = criarErrosFormulario();
 const salvando = ref(false);
 const previewLogo = ref<string | null>(null);
 const logoArquivoId = ref<string | null>(null);
-
 const opcoesSegmento = Object.entries(SEGMENTO_ROTULOS).map(([valor, rotulo]) => ({
   valor,
   rotulo,
 }));
-
 const { data, isLoading, refetch } = useQuery({
   queryKey: ['empresa'],
   queryFn: () => servicoEmpresa.obter(),
 });
-
 const form = reactive({
   nome: '',
   nomeFantasia: '',
@@ -50,7 +51,21 @@ const form = reactive({
   uf: '',
   cep: '',
 });
-
+const { buscando: buscandoCep, reiniciar: reiniciarCep } = useAutofillCep(
+  () => form.cep,
+  (dados) => {
+    if (dados.logradouro) form.logradouro = dados.logradouro;
+    if (dados.bairro) form.bairro = dados.bairro;
+    if (dados.cidade) {
+      form.municipio = dados.cidade;
+      form.cidade = dados.cidade;
+    }
+    if (dados.uf) {
+      form.uf = dados.uf;
+      form.estado = dados.uf;
+    }
+  },
+);
 watch(
   data,
   async (e) => {
@@ -69,6 +84,7 @@ watch(
     form.municipio = e.enderecoFiscal?.municipio ?? e.cidade ?? '';
     form.uf = e.enderecoFiscal?.uf ?? e.estado ?? '';
     form.cep = e.enderecoFiscal?.cep ?? '';
+    reiniciarCep(form.cep);
     logoArquivoId.value = e.logoArquivoId ?? null;
     if (e.logoArquivoId) {
       try {
@@ -83,7 +99,6 @@ watch(
   },
   { immediate: true },
 );
-
 async function aoEscolherLogo(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const arquivo = input.files?.[0];
@@ -101,8 +116,13 @@ async function aoEscolherLogo(ev: Event) {
     input.value = '';
   }
 }
-
+function validar(): boolean {
+  limparErros(erros);
+  if (!form.nome.trim()) erros.nome = 'Informe a razão social';
+  return !temErros(erros);
+}
 async function salvar() {
+  if (!validar()) return;
   salvando.value = true;
   try {
     const atualizada = await servicoEmpresa.atualizar({
@@ -156,13 +176,20 @@ async function salvar() {
                 alt="Logo da empresa"
                 class="h-14 w-auto max-w-[180px] rounded-md border border-borda bg-branco object-contain p-1"
               />
-              <Input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" @change="aoEscolherLogo" />
+              <Input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                @change="aoEscolherLogo"
+              />
             </div>
-            <p class="text-xs text-texto-secundario">Aparece no PDF do orçamento gerado pela ARCCO.</p>
+            <p class="text-xs text-texto-secundario">
+              Aparece no PDF do orçamento gerado pela ARCCO.
+            </p>
           </div>
           <div class="space-y-1.5 sm:col-span-2">
             <Label obrigatorio>Razão social</Label>
-            <Input v-model="form.nome" />
+            <Input v-model="form.nome" :invalido="!!erros.nome" />
+            <MensagemErro :mensagem="erros.nome" />
           </div>
           <div class="space-y-1.5 sm:col-span-2">
             <Label>Nome fantasia</Label>
@@ -171,16 +198,18 @@ async function salvar() {
           <div class="space-y-1.5">
             <Label>Segmento</Label>
             <Select v-model="form.segmento" :opcoes="opcoesSegmento" />
-            <p
-              v-if="data && form.segmento !== data.segmento"
-              class="text-xs text-alerta"
-            >
+            <p v-if="data && form.segmento !== data.segmento" class="text-xs text-alerta">
               Trocar o segmento não recria categorias, campos nem funil. O que já existe permanece.
             </p>
           </div>
           <div class="space-y-1.5">
             <Label>Telefone</Label>
-            <Input v-model="form.telefone" mascara="telefone" placeholder="(11) 90000-0000" autocomplete="tel" />
+            <Input
+              v-model="form.telefone"
+              mascara="telefone"
+              placeholder="(11) 90000-0000"
+              autocomplete="tel"
+            />
           </div>
           <div class="space-y-1.5">
             <Label>Cidade</Label>
@@ -191,7 +220,9 @@ async function salvar() {
             <Input v-model="form.estado" mascara="uf" placeholder="UF" />
           </div>
           <div class="space-y-1.5 sm:col-span-2 border-t border-borda pt-4">
-            <p class="text-sm font-medium text-texto">Dados fiscais (NF-e)</p>
+            <p class="inline-flex items-center gap-1 text-sm font-medium text-texto">
+              Dados fiscais (<AjudaTermo termo="nfe">NF-e</AjudaTermo>)
+            </p>
             <p class="text-xs text-texto-secundario">
               Necessários para emitir nota a partir de orçamentos convertidos.
             </p>
@@ -201,7 +232,9 @@ async function salvar() {
             <Input v-model="form.cnpj" mascara="cnpj" placeholder="00.000.000/0000-00" />
           </div>
           <div class="space-y-1.5">
-            <Label>Inscrição estadual</Label>
+            <Label class="inline-flex items-center gap-1">
+              Inscrição estadual <AjudaTermo termo="ie" />
+            </Label>
             <Input v-model="form.inscricaoEstadual" mascara="ie" placeholder="Número da IE" />
           </div>
           <div class="space-y-1.5 sm:col-span-2">
@@ -226,7 +259,13 @@ async function salvar() {
           </div>
           <div class="space-y-1.5">
             <Label>CEP</Label>
-            <Input v-model="form.cep" mascara="cep" placeholder="00000-000" />
+            <Input
+              v-model="form.cep"
+              mascara="cep"
+              placeholder="00000-000"
+              :disabled="buscandoCep"
+            />
+            <p v-if="buscandoCep" class="text-[11px] text-texto-secundario">Buscando endereço…</p>
           </div>
           <div class="sm:col-span-2">
             <Button :carregando="salvando" @click="salvar">

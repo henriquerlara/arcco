@@ -1,19 +1,15 @@
-import { execFile } from 'node:child_process';
-import path from 'node:path';
-import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { urlDaApi } from './ambiente';
 
 /**
- * ECOL-22 — alternância Lista/Semana/Mês e preservação de filtros.
- * Requer API; marca ECOLUME na empresa concreto só durante o arquivo.
+ * alternância Lista/Semana/Mês e preservação de filtros.
+ * Requer API e empresas comerciais com os módulos correspondentes ligados.
  */
 
-const execFileAsync = promisify(execFile);
 const API_URL = urlDaApi();
 const SENHA = process.env.E2E_SENHA ?? 'Arcco@123';
-const EMAIL_ECOLUME = process.env.E2E_EMAIL_ECOLUME ?? 'proprietario.concreto@demo.arcco.local';
-const EMAIL_PADRAO = process.env.E2E_EMAIL ?? 'proprietario.iluminacao@demo.arcco.local';
+const EMAIL_PRINCIPAL = process.env.E2E_EMAIL_PRINCIPAL ?? 'proprietario.concreto@demo.arcco.local';
+const EMAIL_SECUNDARIO = process.env.E2E_EMAIL ?? 'proprietario.iluminacao@demo.arcco.local';
 
 async function apiDisponivel(): Promise<boolean> {
   try {
@@ -27,15 +23,6 @@ async function apiDisponivel(): Promise<boolean> {
   }
 }
 
-async function definirPersonalizacao(email: string, valor: 'PADRAO' | 'ECOLUME'): Promise<void> {
-  const api = path.resolve(process.cwd(), '../api');
-  await execFileAsync(
-    'pnpm',
-    ['exec', 'tsx', 'scripts/definir-personalizacao-teste.ts', email, valor],
-    { cwd: api, windowsHide: true, shell: process.platform === 'win32' },
-  );
-}
-
 async function entrar(page: Page, email: string): Promise<void> {
   await page.context().clearCookies();
   await page.goto('/entrar');
@@ -45,27 +32,25 @@ async function entrar(page: Page, email: string): Promise<void> {
   await page.waitForURL(/\/app\//, { timeout: 15_000 });
 }
 
-test.describe('ECOL-22 Agenda calendário', () => {
+test.describe('Agenda calendário', () => {
   test.describe.configure({ mode: 'serial' });
   let pronto = false;
 
   test.beforeAll(async () => {
     pronto = await apiDisponivel();
     if (!pronto) return;
-    await definirPersonalizacao(EMAIL_ECOLUME, 'ECOLUME');
   });
 
   test.afterAll(async () => {
     if (!pronto) return;
-    await definirPersonalizacao(EMAIL_ECOLUME, 'PADRAO');
   });
 
   test.beforeEach(() => {
-    test.skip(!pronto, 'API indisponível — ECOL-22 Playwright SKIP.');
+    test.skip(!pronto, 'API indisponível — Playwright SKIP.');
   });
 
-  test('ECOLUME: Lista → Semana → Mês preserva filtros e navega período', async ({ page }) => {
-    await entrar(page, EMAIL_ECOLUME);
+  test('Lista → Semana → Mês preserva filtros e navega período', async ({ page }) => {
+    await entrar(page, EMAIL_PRINCIPAL);
     await page.goto('/app/agenda');
     await expect(page.getByRole('heading', { name: 'Agenda' })).toBeVisible();
 
@@ -92,10 +77,10 @@ test.describe('ECOL-22 Agenda calendário', () => {
     await expect(page.getByTestId('agenda-nav-periodo')).toHaveCount(0);
   });
 
-  test('empresa sem flag não vê seletor de calendário', async ({ page }) => {
-    await entrar(page, EMAIL_PADRAO);
+  test('calendário é o mesmo na segunda empresa', async ({ page }) => {
+    await entrar(page, EMAIL_SECUNDARIO);
     await page.goto('/app/agenda');
     await expect(page.getByRole('heading', { name: 'Agenda' })).toBeVisible();
-    await expect(page.getByTestId('agenda-vista')).toHaveCount(0);
+    await expect(page.getByTestId('agenda-vista')).toBeVisible();
   });
 });

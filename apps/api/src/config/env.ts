@@ -7,9 +7,6 @@ const envSchema = z.object({
   EMPRESA_DATABASE_URL: z
     .string()
     .default('postgresql://arcco:arcco@localhost:5432/db_empresa_arcco'),
-  SAUDE_DATABASE_URL: z
-    .string()
-    .default('postgresql://arcco:arcco@localhost:5432/db_clinica_arcco'),
 
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().default(3000),
@@ -31,6 +28,10 @@ const envSchema = z.object({
   META_WHATSAPP_TEST_RECIPIENT: z.string().optional().default(''),
   META_WHATSAPP_DISPLAY_PHONE: z.string().optional().default(''),
 
+  // Console exclusivo do operador ARCCO. Sem configuração, login permanece desabilitado.
+  PLATFORM_OPERATOR_EMAILS: z.string().default(''),
+  PLATFORM_OPERATOR_SECRET: z.string().default(''),
+
   // Focus NFe (BACKEND ONLY)
   FOCUS_NFE_TOKEN: z.string().optional().default(''),
   FOCUS_NFE_ENV: z.enum(['homologacao', 'producao']).default('homologacao'),
@@ -49,7 +50,10 @@ const envSchema = z.object({
   R2_SECRET_KEY: z.string().optional().default(''),
 
   OTEL_SERVICE_NAME: z.string().default('arcco-api'),
+  /** Base OTLP HTTP (ex.: Grafana Cloud `https://otlp-gateway-….grafana.net/otlp`). Vazio = off. */
   OTEL_EXPORTER_OTLP_ENDPOINT: z.string().optional().default(''),
+  /** Ex.: `Authorization=Basic%20…` (token Grafana Cloud Access Policy). */
+  OTEL_EXPORTER_OTLP_HEADERS: z.string().optional().default(''),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -3,40 +3,26 @@ import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { Bell } from 'lucide-vue-next';
-import { PersonalizacaoComercial } from '@arcco/contratos';
 import { servicoAtividades } from '@/services';
 import { formatarDataHora } from '@/composables/formatadores';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import { cn } from '@/composables/cn';
-
 const auth = useAutenticacaoStore();
 const router = useRouter();
 const queryClient = useQueryClient();
 const aberto = ref(false);
-
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-
 const { data, refetch } = useQuery({
   queryKey: ['resumo-agenda'],
   queryFn: () => servicoAtividades.resumoAgenda(),
-  enabled: ecolume,
-  refetchInterval: 60_000,
+  enabled: computed(() => auth.temModulo('agenda') && auth.temPermissaoComercial('ABA_AGENDA')),
+  refetchInterval: 60000,
 });
-
 const total = computed(() => data.value?.total ?? 0);
 const itens = computed(() => data.value?.itens ?? []);
-
 watch(aberto, (v) => {
   if (v) void refetch();
 });
-
-function ir(item: {
-  id: string;
-  oportunidadeId?: string | null;
-  atrasada: boolean;
-}) {
+function ir(item: { id: string; oportunidadeId?: string | null; atrasada: boolean }) {
   aberto.value = false;
   if (item.oportunidadeId) {
     void router.push({
@@ -51,16 +37,14 @@ function ir(item: {
     query: item.atrasada ? { atrasadas: '1' } : undefined,
   });
 }
-
 function invalidar() {
   void queryClient.invalidateQueries({ queryKey: ['resumo-agenda'] });
 }
-
 defineExpose({ invalidar });
 </script>
 
 <template>
-  <div v-if="ecolume" class="relative">
+  <div v-if="auth.temModulo('agenda') && auth.temPermissaoComercial('ABA_AGENDA')" class="relative">
     <button
       type="button"
       class="relative rounded-md border border-borda/80 p-2 text-carvao hover:bg-marfim"
@@ -93,15 +77,12 @@ defineExpose({ invalidar });
             <span class="truncate text-sm font-medium text-texto">{{ item.titulo }}</span>
             <span
               :class="
-                cn(
-                  'text-[11px] text-texto-secundario',
-                  item.atrasada && 'font-medium text-erro',
-                )
+                cn('text-[11px] text-texto-secundario', item.atrasada && 'font-medium text-erro')
               "
             >
               {{ formatarDataHora(item.vencimento) }}
-              <template v-if="item.negocioCodigo"> · {{ item.negocioCodigo }}</template>
-              <template v-else-if="item.contatoNome"> · {{ item.contatoNome }}</template>
+              <template v-if="item.negocioCodigo"> · {{ item.negocioCodigo }}</template
+              ><template v-else-if="item.contatoNome"> · {{ item.contatoNome }}</template>
             </span>
           </button>
         </li>
@@ -110,7 +91,10 @@ defineExpose({ invalidar });
       <button
         type="button"
         class="block w-full border-t border-borda px-3 py-2 text-center text-xs font-medium text-dourado-hover hover:bg-marfim"
-        @click="aberto = false; $router.push('/app/agenda')"
+        @click="
+          aberto = false;
+          $router.push('/app/agenda');
+        "
       >
         Abrir agenda
       </button>

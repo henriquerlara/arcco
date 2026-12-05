@@ -7,7 +7,7 @@ import {
   tituloFollowUpOrc,
 } from '@arcco/contratos';
 
-describe('ECOL-21 helpers follow-up ORC', () => {
+describe('helpers follow-up ORC', () => {
   it('prazo padrão 7 e configurável', () => {
     expect(lerDiasOrcamentoSemMovimentacao({})).toBe(DIAS_ORCAMENTO_SEM_MOVIMENTACAO_PADRAO);
     expect(lerDiasOrcamentoSemMovimentacao({ diasOrcamentoSemMovimentacao: 10 })).toBe(10);

@@ -1,12 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
-import {
-  PerfilUsuario,
-  PersonalizacaoComercial,
-  ROTULO_TIPO_AUDITORIA,
-  TIPOS_AUDITORIA,
-} from '@arcco/contratos';
+import { PerfilUsuario, ROTULO_TIPO_AUDITORIA, TIPOS_AUDITORIA } from '@arcco/contratos';
 import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import NavConfiguracoes from './NavConfiguracoes.vue';
 import TabelaDados, { type ColunaTabela } from '@/components/compartilhados/TabelaDados.vue';
@@ -19,19 +14,10 @@ import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
-import {
-  servicoAuditoria,
-  servicoEquipe,
-  type RegistroAuditoriaLista,
-} from '@/services';
+import { servicoAuditoria, servicoEquipe, type RegistroAuditoriaLista } from '@/services';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
-
 const auth = useAutenticacaoStore();
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
 const ehAdmin = computed(() => auth.temPerfil(PerfilUsuario.PROPRIETARIO));
-
 const pagina = ref(1);
 const usuarioId = ref('');
 const tipo = ref('');
@@ -40,7 +26,6 @@ const ate = ref('');
 const detalheAberto = ref(false);
 const detalheId = ref<string | null>(null);
 const detalheOrigem = ref<'OPERACIONAL' | 'PLATAFORMA' | undefined>(undefined);
-
 const filtros = computed(() => ({
   pagina: pagina.value,
   porPagina: 20,
@@ -49,37 +34,30 @@ const filtros = computed(() => ({
   de: de.value || undefined,
   ate: ate.value || undefined,
 }));
-
 watch([usuarioId, tipo, de, ate], () => {
   pagina.value = 1;
 });
-
 const { data: equipe } = useQuery({
   queryKey: ['equipe'],
   queryFn: () => servicoEquipe.listar(),
-  enabled: computed(() => ecolume.value && ehAdmin.value),
+  enabled: computed(() => ehAdmin.value),
 });
-
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['auditoria', filtros.value]),
   queryFn: () => servicoAuditoria.listar(filtros.value),
-  enabled: computed(() => ecolume.value && ehAdmin.value),
+  enabled: computed(() => ehAdmin.value),
   retry: false,
 });
-
 const { data: detalhe, isLoading: carregandoDetalhe } = useQuery({
   queryKey: computed(() => ['auditoria-detalhe', detalheId.value, detalheOrigem.value]),
-  queryFn: () =>
-    servicoAuditoria.obter(detalheId.value!, { origem: detalheOrigem.value }),
+  queryFn: () => servicoAuditoria.obter(detalheId.value!, { origem: detalheOrigem.value }),
   enabled: computed(() => !!detalheId.value && detalheAberto.value),
   retry: false,
 });
-
 const opcoesUsuario = computed(() => [
   { valor: '', rotulo: 'Todos os usuários' },
   ...(equipe.value ?? []).map((u) => ({ valor: u.id, rotulo: u.nome })),
 ]);
-
 const opcoesTipo = computed(() => [
   { valor: '', rotulo: 'Todas as ações' },
   ...TIPOS_AUDITORIA.map((t) => ({
@@ -87,14 +65,12 @@ const opcoesTipo = computed(() => [
     rotulo: ROTULO_TIPO_AUDITORIA[t] ?? t,
   })),
 ]);
-
 const colunas: ColunaTabela[] = [
   { chave: 'quando', rotulo: 'Data/hora' },
   { chave: 'responsavel', rotulo: 'Responsável' },
   { chave: 'acao', rotulo: 'Ação' },
   { chave: 'entidade', rotulo: 'Entidade' },
 ];
-
 function formatarQuando(iso: string) {
   try {
     return new Date(iso).toLocaleString('pt-BR');
@@ -102,17 +78,14 @@ function formatarQuando(iso: string) {
     return iso;
   }
 }
-
 function rotuloTipo(tipoValor: string) {
   return (ROTULO_TIPO_AUDITORIA as Record<string, string>)[tipoValor] ?? tipoValor;
 }
-
 function abrirDetalhe(linha: RegistroAuditoriaLista) {
   detalheId.value = linha.id;
   detalheOrigem.value = linha.origem;
   detalheAberto.value = true;
 }
-
 function jsonSeguro(valor: unknown) {
   if (valor == null) return '—';
   try {
@@ -127,17 +100,16 @@ function jsonSeguro(valor: unknown) {
   <div class="space-y-6">
     <CabecalhoPagina
       titulo="Histórico de auditoria"
-      descricao="Registros de ações sensíveis da operação ECOLUME."
+      descricao="Registros de ações sensíveis da operação comercial."
     />
     <NavConfiguracoes />
 
     <div
-      v-if="!ecolume || !ehAdmin"
+      v-if="!ehAdmin"
       class="rounded-lg border border-borda bg-marfim px-4 py-6 text-sm text-texto-secundario"
     >
-      Disponível apenas para administradores em empresas com personalização ECOLUME.
+      Disponível apenas para administradores.
     </div>
-
     <template v-else>
       <div class="flex flex-wrap items-end gap-3">
         <div class="min-w-44 space-y-1.5">
@@ -159,14 +131,15 @@ function jsonSeguro(valor: unknown) {
         <Button variante="contorno" type="button" @click="() => refetch()">Atualizar</Button>
       </div>
 
-      <Skeleton v-if="isLoading" class="h-48" />
-      <EstadoErro v-else-if="isError" :erro="error" @tentar="refetch" />
-      <EstadoVazio
+      <Skeleton v-if="isLoading" class="h-48" /><EstadoErro
+        v-else-if="isError"
+        :erro="error"
+        @tentar="refetch"
+      /><EstadoVazio
         v-else-if="!data?.dados?.length"
         titulo="Nenhum registro"
         descricao="Ainda não há eventos de auditoria para estes filtros."
-      />
-      <template v-else>
+      /><template v-else>
         <TabelaDados :colunas="colunas" :linhas="data.dados" clicavel @linha-clique="abrirDetalhe">
           <template #celula-quando="{ linha }">
             {{ formatarQuando((linha as RegistroAuditoriaLista).criadoEm) }}
@@ -187,11 +160,7 @@ function jsonSeguro(valor: unknown) {
             {{ (linha as RegistroAuditoriaLista).entidadeId.slice(0, 8) }}…
           </template>
         </TabelaDados>
-        <Paginacao
-          v-if="data.paginacao"
-          :paginacao="data.paginacao"
-          @mudar="(p) => (pagina = p)"
-        />
+        <Paginacao v-if="data.paginacao" :paginacao="data.paginacao" @mudar="(p) => (pagina = p)" />
       </template>
     </template>
 

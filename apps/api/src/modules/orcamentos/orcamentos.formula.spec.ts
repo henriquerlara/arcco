@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   BaseCustoItemOrcamento,
   calcularPrecoUnitarioLinha,
-  PermissaoComercial,
   TipoDescontoOrcamento,
 } from '@arcco/contratos';
-import { montarItemEcolume, totaisOrcamento } from './formula-item';
-
-describe('ECOL-13 montagem de linha', () => {
+import { montarItemComercial, totaisOrcamento } from './formula-item';
+describe('montagem de linha', () => {
   const produto = {
     id: 'p1',
     nome: 'Nome fiscal Stella',
@@ -21,9 +19,8 @@ describe('ECOL-13 montagem de linha', () => {
     ultimoPreco: 120,
     fornecedor: { aliquotaSt: 30 },
   };
-
   it('usa último preço por padrão e não sobrescreve descrição', () => {
-    const r = montarItemEcolume(
+    const r = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Descrição editada na linha',
@@ -41,9 +38,8 @@ describe('ECOL-13 montagem de linha', () => {
     expect(r.item.precoUnitario).toBe(274.56);
     expect(r.item.precoManual).toBe(false);
   });
-
   it('seleciona custo médio e calcula 259,30 com base 113,33', () => {
-    const r = montarItemEcolume(
+    const r = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -61,9 +57,8 @@ describe('ECOL-13 montagem de linha', () => {
     expect(r.item.precoUnitario).toBe(259.3);
     expect(r.item.totalLinha).toBe(259.3);
   });
-
   it('preço manual grava margem efetiva sem alterar inputs de custo', () => {
-    const r = montarItemEcolume(
+    const r = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -85,9 +80,8 @@ describe('ECOL-13 montagem de linha', () => {
     expect(Number(r.item.margem)).toBe(1.6);
     expect(r.item.totalLinha).toBe(600);
   });
-
   it('sem VER_CUSTOS bloqueia preço divergente do calculado', () => {
-    const r = montarItemEcolume(
+    const r = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -100,10 +94,9 @@ describe('ECOL-13 montagem de linha', () => {
     );
     expect(r.erro?.codigo).toBe('PRECO_ALTERACAO_INDISPONIVEL');
   });
-
-  it('ECOL-02+26b: ALTERAR_PRECO aceita desconto no limite e rejeita acima', () => {
+  it('+26b: ALTERAR_PRECO aceita desconto no limite e rejeita acima', () => {
     const sugerido = 274.56;
-    const noLimite = montarItemEcolume(
+    const noLimite = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -117,8 +110,7 @@ describe('ECOL-13 montagem de linha', () => {
     );
     expect(noLimite.erro).toBeUndefined();
     expect(noLimite.item.precoManual).toBe(true);
-
-    const acima = montarItemEcolume(
+    const acima = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -131,8 +123,7 @@ describe('ECOL-13 montagem de linha', () => {
       { descontoMaximoPercentual: 10, podeAlterarPreco: true },
     );
     expect(acima.erro?.codigo).toBe('DESCONTO_ACIMA_DO_LIMITE');
-
-    const semChave = montarItemEcolume(
+    const semChave = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -146,10 +137,9 @@ describe('ECOL-13 montagem de linha', () => {
     );
     expect(semChave.erro?.codigo).toBe('PRECO_ALTERACAO_INDISPONIVEL');
   });
-
-  it('ECOL-02: margem padrão global quando produto sem margem', () => {
+  it('margem padrão global quando produto sem margem', () => {
     const prodSemMargem = { ...produto, margem: null as number | null };
-    const r = montarItemEcolume(
+    const r = montarItemComercial(
       {
         produtoId: 'p1',
         nome: 'Stella',
@@ -166,7 +156,6 @@ describe('ECOL-13 montagem de linha', () => {
     expect(r.erro).toBeUndefined();
     expect(r.item.precoUnitario).toBe(274.56);
   });
-
   it('desconto percentual não aplica em dobro', () => {
     const t = totaisOrcamento({
       itens: [{ totalLinha: 1000 }],
@@ -179,8 +168,7 @@ describe('ECOL-13 montagem de linha', () => {
     expect(t.total).toBe(900);
   });
 });
-
-describe('ECOL-13 fórmula pura', () => {
+describe('fórmula pura', () => {
   it('bate os exemplos oficiais', () => {
     expect(
       calcularPrecoUnitarioLinha({

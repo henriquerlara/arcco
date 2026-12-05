@@ -1,12 +1,14 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   cancelarPedidoSchema,
   converterOrcamentoPedidoSchema,
   marcarChecklistSchema,
   marcarPagamentoRecebidoSchema,
   moverPedidoKanbanSchema,
+  paginacaoQuerySchema,
   PerfilUsuario,
 } from '@arcco/contratos';
+import type { z } from 'zod';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { EmpresaAtual } from '../../common/decorators/empresa-atual.decorator';
 import { UsuarioAtual } from '../../common/decorators/usuario-atual.decorator';
@@ -27,6 +29,21 @@ export class PedidosController {
     private readonly servico: PedidosService,
     private readonly permissoes: PermissoesService,
   ) {}
+
+  @Get()
+  listar(
+    @EmpresaAtual() empresaId: string,
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Query(new ZodValidationPipe(paginacaoQuerySchema)) query: z.infer<typeof paginacaoQuerySchema>,
+    @Query('responsavelId') responsavelId?: string,
+    @Query('faseKanban') faseKanban?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.permissoes.filtrar(
+      usuario,
+      this.servico.listar(empresaId, { ...query, responsavelId, faseKanban, status }),
+    );
+  }
 
   @Get('oportunidade/:oportunidadeId')
   listarPorOportunidade(
@@ -70,6 +87,15 @@ export class PedidosController {
         { id: usuario.id, perfil: usuario.perfil },
       ),
     );
+  }
+
+  @Get(':id/historico-fases')
+  historicoFases(
+    @EmpresaAtual() empresaId: string,
+    @UsuarioAtual() usuario: UsuarioAutenticado,
+    @Param('id') id: string,
+  ) {
+    return this.permissoes.filtrar(usuario, this.servico.historicoFases(empresaId, id));
   }
 
   @Get(':id')

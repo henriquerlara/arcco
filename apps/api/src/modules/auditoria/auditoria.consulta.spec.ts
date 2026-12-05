@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  OrigemAuditoria,
-  PerfilUsuario,
-  PersonalizacaoComercial,
-  TipoAuditoria,
-} from '@arcco/contratos';
+import { OrigemAuditoria, PerfilUsuario, TipoAuditoria } from '@arcco/contratos';
 import { AppError } from '../../common/erros/erros';
 import { AuditoriaService } from './auditoria.service';
-
 function montar() {
   const opLogs = [
     {
@@ -46,36 +40,51 @@ function montar() {
       posterior: { chaves: ['VER_CUSTOS'] },
     },
   ];
-
   const platform = {
     empresa: {
       findUnique: async () => ({
-        configuracoes: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME },
+        configuracoes: {},
       }),
     },
     usuario: {
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        where.id.in.map((id) => ({ id, nome: id === 'usr-1' ? 'Ana' : 'Bruno' })),
+      findMany: async ({
+        where,
+      }: {
+        where: {
+          id: {
+            in: string[];
+          };
+        };
+      }) => where.id.in.map((id) => ({ id, nome: id === 'usr-1' ? 'Ana' : 'Bruno' })),
     },
     logAuditoria: {
       findMany: async () => platLogs.map(({ anterior: _a, posterior: _p, ...rest }) => rest),
-      findFirst: async ({ where }: { where: { id: string } }) =>
-        platLogs.find((l) => l.id === where.id) ?? null,
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => platLogs.find((l) => l.id === where.id) ?? null,
     },
   };
   const operacional = {
     logAuditoria: {
       findMany: async () => opLogs.map(({ anterior: _a, posterior: _p, ...rest }) => rest),
-      findFirst: async ({ where }: { where: { id: string } }) =>
-        opLogs.find((l) => l.id === where.id) ?? null,
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => opLogs.find((l) => l.id === where.id) ?? null,
     },
   };
   return {
     servico: new AuditoriaService(platform as never, operacional as never),
   };
 }
-
-describe('auditoria consulta ECOL-27b', () => {
+describe('auditoria consulta ', () => {
   it('mescla bancos, ordena do mais recente e pagina', async () => {
     const { servico } = montar();
     const pagina1 = await servico.listar(
@@ -89,7 +98,6 @@ describe('auditoria consulta ECOL-27b', () => {
     expect(pagina1.dados[0].usuarioNome).toBe('Bruno');
     expect(pagina1.dados[1].id).toBe('op-2');
     expect(pagina1.paginacao.total).toBe(3);
-
     const pagina2 = await servico.listar(
       'emp-a',
       { id: 'admin', perfil: PerfilUsuario.PROPRIETARIO },
@@ -98,13 +106,15 @@ describe('auditoria consulta ECOL-27b', () => {
     expect(pagina2.dados).toHaveLength(1);
     expect(pagina2.dados[0].tipo).toBe(TipoAuditoria.ALTERACAO_ST_FORNECEDOR);
   });
-
   it('bloqueia não administrador e detalhe redige segredos', async () => {
     const { servico } = montar();
     await expect(
-      servico.listar('emp-a', { id: 'g', perfil: PerfilUsuario.GESTOR }, { pagina: 1, porPagina: 20 }),
+      servico.listar(
+        'emp-a',
+        { id: 'g', perfil: PerfilUsuario.GESTOR },
+        { pagina: 1, porPagina: 20 },
+      ),
     ).rejects.toBeInstanceOf(AppError);
-
     const detalhe = await servico.obter(
       'emp-a',
       { id: 'admin', perfil: PerfilUsuario.PROPRIETARIO },

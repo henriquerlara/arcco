@@ -22,36 +22,24 @@ import {
   SelectViewport,
 } from 'radix-vue';
 import { Check, ChevronDown } from 'lucide-vue-next';
-
 export interface Periodo {
   chave: string;
   de?: string;
   ate?: string;
 }
-
-const props = withDefaults(
-  defineProps<{ modelValue: Periodo; variante?: 'legado' | 'ecolume' }>(),
-  { variante: 'legado' },
-);
-const emit = defineEmits<{ (e: 'update:modelValue', valor: Periodo): void }>();
-
-const opcoesLegado = [
-  { valor: 'hoje', rotulo: 'Hoje' },
-  { valor: '7d', rotulo: 'Últimos 7 dias' },
-  { valor: '30d', rotulo: 'Últimos 30 dias' },
-  { valor: 'mes', rotulo: 'Este mês' },
-];
-
-const opcoesEcolume = [
+const props = defineProps<{
+  modelValue: Periodo;
+}>();
+const emit = defineEmits<{
+  (e: 'update:modelValue', valor: Periodo): void;
+}>();
+const opcoes = [
   { valor: 'mes', rotulo: 'Este mês' },
   { valor: 'mes_anterior', rotulo: 'Mês anterior' },
   { valor: '30d', rotulo: 'Últimos 30 dias' },
   { valor: 'ano', rotulo: 'Este ano' },
   { valor: 'personalizado', rotulo: 'Personalizado' },
 ];
-
-const opcoes = computed(() => (props.variante === 'ecolume' ? opcoesEcolume : opcoesLegado));
-
 function calcular(chave: string, deManual?: string, ateManual?: string): Periodo {
   const agora = new Date();
   const ate = formatISO(agora);
@@ -84,15 +72,12 @@ function calcular(chave: string, deManual?: string, ateManual?: string): Periodo
       return { chave, de: formatISO(startOfMonth(agora)), ate };
   }
 }
-
 const chave = computed({
   get: () => props.modelValue.chave,
   set: (v: string) => emit('update:modelValue', calcular(v)),
 });
-
 const deLocal = ref(props.modelValue.de?.slice(0, 10) ?? '');
 const ateLocal = ref(props.modelValue.ate?.slice(0, 10) ?? '');
-
 watch(
   () => props.modelValue,
   (v) => {
@@ -102,12 +87,15 @@ watch(
     }
   },
 );
-
 function aplicarPersonalizado() {
   if (!deLocal.value || !ateLocal.value) return;
   emit(
     'update:modelValue',
-    calcular('personalizado', new Date(deLocal.value).toISOString(), new Date(ateLocal.value).toISOString()),
+    calcular(
+      'personalizado',
+      new Date(deLocal.value).toISOString(),
+      new Date(ateLocal.value).toISOString(),
+    ),
   );
 }
 </script>
@@ -132,7 +120,7 @@ function aplicarPersonalizado() {
           position="popper"
           :side-offset="6"
           align="end"
-          class="z-50 min-w-[11.5rem] overflow-hidden rounded-md border border-borda/80 bg-branco shadow-flutuante animate-fade-in"
+          class="z-[60] min-w-[11.5rem] overflow-hidden rounded-md border border-borda/80 bg-branco shadow-flutuante animate-fade-in"
         >
           <SelectViewport class="p-1">
             <SelectItem
@@ -154,7 +142,7 @@ function aplicarPersonalizado() {
     </SelectRoot>
 
     <div
-      v-if="variante === 'ecolume' && chave === 'personalizado'"
+      v-if="chave === 'personalizado'"
       class="flex flex-wrap items-center gap-2"
       data-testid="dashboard-periodo-custom"
     >

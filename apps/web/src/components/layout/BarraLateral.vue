@@ -30,27 +30,18 @@ import { useAutenticacaoStore } from '@/stores/autenticacao';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { iniciais } from '@/composables/formatadores';
 import { cn } from '@/composables/cn';
-
-
 const interfaceStore = useInterfaceStore();
 const auth = useAutenticacaoStore();
 const rota = useRoute();
 const router = useRouter();
 const { notificarErro } = useNotificacao();
-
 const recolhida = computed(() => interfaceStore.sidebarRecolhida);
-
 const podeConfigurar = computed(() =>
   auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR),
 );
 const podeCatalogo = computed(() =>
-  auth.temPerfil(
-    PerfilUsuario.PROPRIETARIO,
-    PerfilUsuario.GESTOR,
-    PerfilUsuario.VENDEDOR,
-  ),
+  auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR),
 );
-
 const icones: Record<string, Component> = {
   dashboard: LayoutDashboard,
   conversas: MessagesSquare,
@@ -66,10 +57,9 @@ const icones: Record<string, Component> = {
   obras: Building2,
   configuracoes: Settings,
 };
-
 const principais = computed(() =>
   itensNavegacaoComercial({
-    personalizacao: auth.empresa?.personalizacaoComercial,
+    modulos: auth.empresa?.modulos,
     podeCatalogo: podeCatalogo.value,
     podeConfigurar: podeConfigurar.value,
     chavesComerciais: auth.permissoesComerciais,
@@ -80,11 +70,9 @@ const principais = computed(() =>
     icone: icones[item.id] ?? LayoutDashboard,
   })),
 );
-
 function ativo(to: string): boolean {
   return rota.path === to || rota.path.startsWith(to + '/');
 }
-
 async function sair() {
   try {
     await auth.sair();
@@ -108,10 +96,19 @@ async function sair() {
     <div class="flex h-[88px] items-center border-b border-white/10 px-4">
       <RouterLink
         to="/app/dashboard"
-        :class="cn('flex items-center overflow-hidden', recolhida ? 'h-10 w-11 justify-center' : 'h-12 w-full')"
+        :class="
+          cn(
+            'flex items-center overflow-hidden',
+            recolhida ? 'h-10 w-11 justify-center' : 'h-12 w-full',
+          )
+        "
       >
-        <MarcaArcco v-if="!recolhida" tema="claro" tamanho="md" class="items-start" />
-        <MarcaArcco v-else tema="claro" tamanho="sm" somente-simbolo />
+        <MarcaArcco v-if="!recolhida" tema="claro" tamanho="md" class="items-start" /><MarcaArcco
+          v-else
+          tema="claro"
+          tamanho="sm"
+          somente-simbolo
+        />
       </RouterLink>
     </div>
 
@@ -133,20 +130,20 @@ async function sair() {
             "
             :title="recolhida ? item.rotulo : undefined"
           >
-            <span v-if="ativo(item.to) && !recolhida" class="absolute -left-3 h-5 w-0.5 bg-dourado-claro" />
+            <span
+              v-if="ativo(item.to) && !recolhida"
+              class="absolute -left-3 h-5 w-0.5 bg-dourado-claro"
+            />
             <component :is="item.icone" class="size-[18px] shrink-0" />
             <span v-if="!recolhida">{{ item.rotulo }}</span>
           </RouterLink>
         </li>
       </ul>
-
     </nav>
 
     <!-- Usuário + ações -->
     <div class="border-t border-white/10 p-3">
-      <div
-        :class="cn('flex items-center gap-3', recolhida && 'flex-col gap-2')"
-      >
+      <div :class="cn('flex items-center gap-3', recolhida && 'flex-col gap-2')">
         <div
           class="flex size-9 shrink-0 items-center justify-center rounded-md border border-dourado-claro/20 bg-white/[0.06] text-sm font-semibold text-dourado-claro"
         >
@@ -171,8 +168,7 @@ async function sair() {
         class="mt-3 flex w-full items-center justify-center gap-2 rounded-md border border-white/10 py-2 text-xs text-marfim/50 transition-colors hover:bg-white/[0.06] hover:text-marfim"
         @click="interfaceStore.alternarSidebar()"
       >
-        <PanelLeftOpen v-if="recolhida" class="size-4" />
-        <template v-else>
+        <PanelLeftOpen v-if="recolhida" class="size-4" /><template v-else>
           <PanelLeftClose class="size-4" />
           Recolher
         </template>

@@ -12,7 +12,6 @@ const KEYS = [
   'naturezaOperacao',
   'tratamentoSt',
   'informacoesComplementaresNfe',
-  'personalizacaoComercial',
 ] as const;
 
 async function main() {
@@ -41,7 +40,6 @@ async function main() {
         JSON.stringify({
           nome: e.nome,
           p3Completo,
-          personalizacao: campos.personalizacaoComercial,
           campos,
         }),
       );

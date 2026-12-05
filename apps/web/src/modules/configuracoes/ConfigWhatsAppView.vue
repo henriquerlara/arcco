@@ -16,10 +16,13 @@ import MetaWhatsAppConnect from '@/integrations/meta-whatsapp/MetaWhatsAppConnec
 import MetaCloudApiPanel from '@/integrations/meta-whatsapp/MetaCloudApiPanel.vue';
 import { servicoWhatsApp } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
 
 const router = useRouter();
 const { notificarErro, sucesso } = useNotificacao();
 
+const erros = criarErrosFormulario();
 const simulando = ref(false);
 const simulador = reactive({
   telefone: '5511999990000',
@@ -27,8 +30,17 @@ const simulador = reactive({
   texto: 'Olá! Preciso de um orçamento de porcelanato para minha obra.',
 });
 
+function validar(): boolean {
+  limparErros(erros);
+  if (simulador.telefone.replace(/\D/g, '').length < 8) {
+    erros.telefone = 'Informe um telefone válido';
+  }
+  if (!simulador.texto.trim()) erros.texto = 'Informe a mensagem recebida';
+  return !temErros(erros);
+}
+
 async function simular() {
-  if (!simulador.telefone || !simulador.texto.trim()) return;
+  if (!validar()) return;
   simulando.value = true;
   try {
     const { conversaId } = await servicoWhatsApp.simularMensagem({
@@ -84,7 +96,13 @@ async function simular() {
           <div class="grid gap-4 sm:grid-cols-2">
             <div class="space-y-1.5">
               <Label obrigatorio>Telefone do cliente</Label>
-              <Input v-model="simulador.telefone" mascara="telefone" placeholder="(11) 99999-0000" />
+              <Input
+                v-model="simulador.telefone"
+                mascara="telefone"
+                placeholder="(11) 99999-0000"
+                :invalido="!!erros.telefone"
+              />
+              <MensagemErro :mensagem="erros.telefone" />
             </div>
             <div class="space-y-1.5">
               <Label>Nome</Label>
@@ -93,13 +111,10 @@ async function simular() {
           </div>
           <div class="space-y-1.5">
             <Label obrigatorio>Mensagem recebida</Label>
-            <Textarea v-model="simulador.texto" :rows="3" />
+            <Textarea v-model="simulador.texto" :rows="3" :invalido="!!erros.texto" />
+            <MensagemErro :mensagem="erros.texto" />
           </div>
-          <Button
-            :carregando="simulando"
-            :disabled="!simulador.telefone || !simulador.texto.trim()"
-            @click="simular"
-          >
+          <Button :carregando="simulando" @click="simular">
             <Send class="size-4" /> Simular recebimento
           </Button>
         </form>

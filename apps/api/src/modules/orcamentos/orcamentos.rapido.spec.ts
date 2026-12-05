@@ -2,17 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { StatusOrcamento } from '@arcco/contratos';
 import { Prisma } from '@prisma/client';
 import { OrcamentosService } from './orcamentos.service';
-import { montarItemEcolume } from './formula-item';
+import { montarItemComercial } from './formula-item';
 import type { PrismaService } from '../../database/prisma.service';
 import type { PlatformPrismaService } from '../../database/platform-prisma.service';
 import type { ArquivosService } from '../arquivos/arquivos.service';
 import type { PermissoesService } from '../permissoes/permissoes.service';
 import type { ProdutosService } from '../produtos/produtos.service';
 import type { WhatsAppService } from '../whatsapp/whatsapp.service';
-
-describe('ECOL-15 item avulso (fórmula)', () => {
+describe('item avulso (fórmula)', () => {
   it('aceita linha sem produto com preço manual quando há VER_CUSTOS', () => {
-    const r = montarItemEcolume(
+    const r = montarItemComercial(
       {
         nome: 'Avulso demo',
         unidade: 'un',
@@ -32,9 +31,8 @@ describe('ECOL-15 item avulso (fórmula)', () => {
     expect(r.item.totalLinha).toBe(100);
     expect(r.item.precoManual).toBe(true);
   });
-
-  it('bloqueia preço avulso sem VER_CUSTOS (depende ECOL-02)', () => {
-    const r = montarItemEcolume(
+  it('bloqueia preço avulso sem VER_CUSTOS (depende )', () => {
+    const r = montarItemComercial(
       {
         nome: 'Avulso',
         unidade: 'un',
@@ -49,8 +47,7 @@ describe('ECOL-15 item avulso (fórmula)', () => {
     expect(r.erro?.codigo).toBe('PRECO_ALTERACAO_INDISPONIVEL');
   });
 });
-
-describe('ECOL-15 cadastro rápido (serviço)', () => {
+describe('cadastro rápido (serviço)', () => {
   function montar() {
     const orcs: Array<Record<string, unknown>> = [];
     const produtos: Array<Record<string, unknown>> = [];
@@ -59,11 +56,17 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
       { id: 'forn-1', empresaId: 'emp', ativo: true, aliquotaSt: new Prisma.Decimal(0) },
     ];
     let seq = 0;
-
     const tx = {
       $executeRaw: async () => undefined,
       fornecedor: {
-        findFirst: async ({ where }: { where: { id: string; empresaId: string } }) =>
+        findFirst: async ({
+          where,
+        }: {
+          where: {
+            id: string;
+            empresaId: string;
+          };
+        }) =>
           fornecedores.find((f) => f.id === where.id && f.empresaId === where.empresaId) ?? null,
       },
       produto: {
@@ -81,20 +84,37 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
         findFirst: async ({
           where,
         }: {
-          where: { id?: string; empresaId: string; codigoInterno?: unknown };
+          where: {
+            id?: string;
+            empresaId: string;
+            codigoInterno?: unknown;
+          };
         }) => {
           const hit = produtos.find(
-            (p) =>
-              p.empresaId === where.empresaId && (!where.id || p.id === where.id),
+            (p) => p.empresaId === where.empresaId && (!where.id || p.id === where.id),
           );
           return hit ?? null;
         },
-        findFirstOrThrow: async ({ where }: { where: { id: string; empresaId: string } }) => {
+        findFirstOrThrow: async ({
+          where,
+        }: {
+          where: {
+            id: string;
+            empresaId: string;
+          };
+        }) => {
           const hit = produtos.find((p) => p.id === where.id && p.empresaId === where.empresaId);
           if (!hit) throw new Error('missing produto');
           return hit;
         },
-        findMany: async ({ where }: { where: { empresaId: string; codigoInterno?: unknown } }) =>
+        findMany: async ({
+          where,
+        }: {
+          where: {
+            empresaId: string;
+            codigoInterno?: unknown;
+          };
+        }) =>
           produtos
             .filter((p) => p.empresaId === where.empresaId && p.codigoInterno != null)
             .map((p) => ({ codigoInterno: p.codigoInterno })),
@@ -107,7 +127,14 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
         findMany: async () => movimentos,
       },
       orcamento: {
-        findFirst: async ({ where }: { where: { id?: string; empresaId: string } }) => {
+        findFirst: async ({
+          where,
+        }: {
+          where: {
+            id?: string;
+            empresaId: string;
+          };
+        }) => {
           const o = orcs.find(
             (x) => x.empresaId === where.empresaId && (!where.id || x.id === where.id),
           );
@@ -123,7 +150,11 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
           return orcs
             .filter((o) => {
               if (where.empresaId && o.empresaId !== where.empresaId) return false;
-              const num = where.numero as { startsWith?: string } | undefined;
+              const num = where.numero as
+                | {
+                    startsWith?: string;
+                  }
+                | undefined;
               if (num?.startsWith && !String(o.numero).startsWith(num.startsWith)) return false;
               return true;
             })
@@ -134,7 +165,11 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
           data,
           include: _i,
         }: {
-          data: Record<string, unknown> & { itens?: { create: Array<Record<string, unknown>> } };
+          data: Record<string, unknown> & {
+            itens?: {
+              create: Array<Record<string, unknown>>;
+            };
+          };
           include?: unknown;
         }) => {
           seq += 1;
@@ -144,7 +179,7 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
             orcamentoId: id,
             ...item,
             produto: item.produtoId
-              ? produtos.find((p) => p.id === item.produtoId) ?? null
+              ? (produtos.find((p) => p.id === item.produtoId) ?? null)
               : null,
           }));
           const orc = {
@@ -162,7 +197,15 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
           orcs.push(orc);
           return orc;
         },
-        update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        update: async ({
+          where,
+          data,
+        }: {
+          where: {
+            id: string;
+          };
+          data: Record<string, unknown>;
+        }) => {
           const o = orcs.find((x) => x.id === where.id);
           if (!o) throw new Error('missing');
           Object.assign(o, data);
@@ -208,11 +251,12 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
         return 1;
       },
     };
-
     // Alias for nested $executeRaw tagged template from gravarCodigo
-    (tx as { $executeRaw: typeof tx.$executeRaw }).$executeRaw = async (
-      ...args: unknown[]
-    ) => {
+    (
+      tx as {
+        $executeRaw: typeof tx.$executeRaw;
+      }
+    ).$executeRaw = async (...args: unknown[]) => {
       if (Array.isArray(args[0])) {
         const values = args.slice(1);
         const codigo = values[0];
@@ -223,7 +267,6 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
       }
       return 1;
     };
-
     const prisma = {
       ...tx,
       $transaction: async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
@@ -233,19 +276,29 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
       },
       orcamento: {
         ...tx.orcamento,
-        findFirst: async (args: { where: { id?: string; empresaId: string }; include?: unknown }) => {
+        findFirst: async (args: {
+          where: {
+            id?: string;
+            empresaId: string;
+          };
+          include?: unknown;
+        }) => {
           const o = await tx.orcamento.findFirst(args);
           if (!o) return null;
           return {
             ...o,
-            itens: (o as { itens: unknown[] }).itens ?? [],
+            itens:
+              (
+                o as {
+                  itens: unknown[];
+                }
+              ).itens ?? [],
             orcamentoOrigem: null,
           };
         },
       },
       oportunidade: tx.oportunidade,
     };
-
     const produtosSvc = {
       criarCadastroRapidoTx: async (
         client: typeof tx,
@@ -264,7 +317,8 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
         const forn = await client.fornecedor.findFirst({
           where: { id: entrada.fornecedorId, empresaId },
         });
-        if (!forn) throw Object.assign(new Error('FORNECEDOR'), { codigo: 'FORNECEDOR_NAO_ENCONTRADO' });
+        if (!forn)
+          throw Object.assign(new Error('FORNECEDOR'), { codigo: 'FORNECEDOR_NAO_ENCONTRADO' });
         const criado = await client.produto.create({
           data: {
             empresaId,
@@ -287,19 +341,14 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
         return criado;
       },
     } as unknown as ProdutosService;
-
-    const permissoes = {
-      empresaEcolume: async () => true,
-    } as unknown as PermissoesService;
-
+    const permissoes = {} as unknown as PermissoesService;
     const platform = {
       empresa: {
         findUnique: async () => ({
-          configuracoes: { personalizacaoComercial: 'ECOLUME' },
+          configuracoes: {},
         }),
       },
     } as unknown as PlatformPrismaService;
-
     const servico = new OrcamentosService(
       prisma as unknown as PrismaService,
       platform,
@@ -308,10 +357,8 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
       permissoes,
       {} as WhatsAppService,
     );
-
     return { servico, produtos, movimentos, orcs };
   }
-
   it('SIM cria produto com saldo 0, código, último preço e sem movimento', async () => {
     const { servico, produtos, movimentos } = montar();
     const orc = await servico.criar('emp', 'u1', {
@@ -332,12 +379,10 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
         },
       ],
     });
-
     expect(orc.itens).toHaveLength(1);
     expect(orc.itens[0]!.produtoId).toBeTruthy();
     expect(orc.itens[0]!.nome).toBe('Stella rápida');
     expect(orc.itens[0]!.precoUnitario).toBeCloseTo(274.56, 2);
-
     expect(produtos).toHaveLength(1);
     expect(produtos[0]!.estoqueAtual).toBe(0);
     expect(produtos[0]!.custoMedio).toBeNull();
@@ -345,7 +390,6 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
     expect(produtos[0]!.codigoInterno).toMatch(/^CI-/);
     expect(movimentos).toHaveLength(0);
   });
-
   it('NÃO / avulso não cria produto', async () => {
     const { servico, produtos, movimentos } = montar();
     const orc = await servico.criar('emp', 'u1', {
@@ -368,7 +412,6 @@ describe('ECOL-15 cadastro rápido (serviço)', () => {
     expect(produtos).toHaveLength(0);
     expect(movimentos).toHaveLength(0);
   });
-
   it('falha de fornecedor não grava produto parcial', async () => {
     const { servico, produtos } = montar();
     await expect(

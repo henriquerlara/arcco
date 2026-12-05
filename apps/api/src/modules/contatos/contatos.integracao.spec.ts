@@ -7,63 +7,80 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
 import { ContatosService } from './contatos.service';
 import type { CamposPersonalizadosService } from '../campos-personalizados/campos-personalizados.service';
-
-const ATIVO = process.env.ECOL_CONTATO === '1' || process.env.ECOL_PRODUTO === '1';
+const ATIVO = process.env.TESTE_CONTATO === '1' || process.env.TESTE_PRODUTO === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
 const CPF_OK = '52998224725';
 const CNPJ_OK = '11222333000181';
-
-describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
+describe.skipIf(!ATIVO)('no banco', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const campos = {
     validarPara: async (_e: string, _ent: unknown, dados: unknown) => dados ?? {},
   } as unknown as CamposPersonalizadosService;
-  const contatos = new ContatosService(
-    operacional as never,
-    platform as never,
-    campos,
-    permissoes,
-  );
-
-  let ecolumeId = '';
+  const contatos = new ContatosService(operacional as never, platform as never, campos, permissoes);
+  let empresaPrincipalId = '';
   let outraId = '';
-  let padraoId = '';
-
+  let empresaSecundariaId = '';
   beforeAll(async () => {
-    const ecolume = await platform.empresa.create({
+    const comercial = await platform.empresa.create({
       data: {
         nome: `CLI09 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const outra = await platform.empresa.create({
       data: {
         nome: `CLI09B ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const padrao = await platform.empresa.create({
       data: {
         nome: `CLI09P ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, outra.id, padrao.id);
-    ecolumeId = ecolume.id;
+    empresas.push(comercial.id, outra.id, padrao.id);
+    empresaPrincipalId = comercial.id;
     outraId = outra.id;
-    padraoId = padrao.id;
+    empresaSecundariaId = padrao.id;
   });
-
   afterAll(async () => {
     for (const empresaId of empresas) {
       await operacional.contato.deleteMany({ where: { empresaId } });
@@ -72,9 +89,8 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
     await operacional.$disconnect();
     await platform.$disconnect();
   });
-
   it('PF e PJ mínimos, busca e filtros', async () => {
-    const pf = await contatos.criar(ecolumeId, {
+    const pf = await contatos.criar(empresaPrincipalId, {
       nome: `Maria ${sufixo}`,
       telefone: '11981001001',
       natureza: NaturezaPessoa.PF,
@@ -83,7 +99,7 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
       tipo: TipoContato.OUTRO,
       dadosPersonalizados: {},
     });
-    const pj = await contatos.criar(ecolumeId, {
+    const pj = await contatos.criar(empresaPrincipalId, {
       nome: `Empresa ${sufixo} LTDA`,
       telefone: '11981001002',
       natureza: NaturezaPessoa.PJ,
@@ -97,32 +113,28 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
     });
     expect(pf.natureza).toBe('PF');
     expect(pj.documento).toBe(CNPJ_OK);
-
-    const listaPf = await contatos.listar(ecolumeId, {
+    const listaPf = await contatos.listar(empresaPrincipalId, {
       pagina: 1,
       porPagina: 20,
       natureza: 'PF',
     });
     expect(listaPf.dados.some((c) => c.id === pf.id)).toBe(true);
     expect(listaPf.dados.every((c) => c.natureza === 'PF')).toBe(true);
-
-    const busca = await contatos.listar(ecolumeId, {
+    const busca = await contatos.listar(empresaPrincipalId, {
       pagina: 1,
       porPagina: 20,
       busca: `Fantasia ${sufixo}`,
     });
     expect(busca.dados.some((c) => c.id === pj.id)).toBe(true);
-
-    const cidade = await contatos.listar(ecolumeId, {
+    const cidade = await contatos.listar(empresaPrincipalId, {
       pagina: 1,
       porPagina: 20,
       cidade: 'Campinas',
     });
     expect(cidade.dados.length).toBeGreaterThanOrEqual(2);
   });
-
   it('duplicidade por CPF e isolamento multiempresa', async () => {
-    await contatos.criar(ecolumeId, {
+    await contatos.criar(empresaPrincipalId, {
       nome: `Doc A ${sufixo}`,
       telefone: '11982002001',
       natureza: NaturezaPessoa.PF,
@@ -131,7 +143,7 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
       dadosPersonalizados: {},
     });
     await expect(
-      contatos.criar(ecolumeId, {
+      contatos.criar(empresaPrincipalId, {
         nome: 'Dup',
         telefone: '11982002002',
         natureza: NaturezaPessoa.PF,
@@ -140,7 +152,6 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
         dadosPersonalizados: {},
       }),
     ).rejects.toMatchObject({ codigo: 'CONTATO_DUPLICADO' });
-
     const outra = await contatos.criar(outraId, {
       nome: `Doc B ${sufixo}`,
       telefone: '11982002001',
@@ -150,26 +161,25 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
       dadosPersonalizados: {},
     });
     expect(outra.empresaId).toBe(outraId);
-
-    const legado = await contatos.criar(padraoId, {
-      nome: `Legado ${sufixo}`,
+    const legado = await contatos.criar(empresaSecundariaId, {
+      nome: `Outra empresa ${sufixo}`,
+      natureza: NaturezaPessoa.PF,
       telefone: '11983003001',
       tipo: TipoContato.ARQUITETO,
       dadosPersonalizados: {},
     });
-    expect(legado.natureza).toBeNull();
+    expect(legado.natureza).toBe(NaturezaPessoa.PF);
     expect(legado.tipo).toBe(TipoContato.ARQUITETO);
   });
-
   it('edita endereço sem alterar obra e rejeita CNPJ inválido', async () => {
-    const criado = await contatos.criar(ecolumeId, {
+    const criado = await contatos.criar(empresaPrincipalId, {
       nome: `Edit ${sufixo}`,
       telefone: '11984004001',
       natureza: NaturezaPessoa.PJ,
       tipo: TipoContato.EMPRESA,
       dadosPersonalizados: {},
     });
-    const editado = await contatos.atualizar(ecolumeId, criado.id, {
+    const editado = await contatos.atualizar(empresaPrincipalId, criado.id, {
       cidade: 'Santos',
       uf: 'SP',
       logradouro: 'Rua da Praia',
@@ -177,9 +187,8 @@ describe.skipIf(!ATIVO)('ECOL-09a no banco', () => {
     });
     expect(editado.cidade).toBe('Santos');
     expect(editado.logradouro).toBe('Rua da Praia');
-
     await expect(
-      contatos.atualizar(ecolumeId, criado.id, { documento: '11111111111111' }),
+      contatos.atualizar(empresaPrincipalId, criado.id, { documento: '11111111111111' }),
     ).rejects.toMatchObject({ codigo: 'CNPJ_INVALIDO' });
   });
 });

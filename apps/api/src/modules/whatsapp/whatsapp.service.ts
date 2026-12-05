@@ -9,6 +9,7 @@ import {
   StatusMensagem,
   TipoMensagem,
   TipoAtividade,
+  empresaTemModulo,
 } from '@arcco/contratos';
 import { PlatformPrismaService } from '../../database/platform-prisma.service';
 import { PrismaService } from '../../database/prisma.service';
@@ -28,10 +29,8 @@ import {
 } from './whatsapp.provider';
 import { FilaMensagensPorTelefone } from './mensagem.fila';
 import { MetaWhatsAppProvider } from './meta.provider';
-import { particionarRespostasBot } from '../chatbot/mensagens-ecolume';
-
+import { particionarRespostasBot } from '../chatbot/mensagens-comerciais';
 const TAMANHO_MAX_MIDIA_BYTES = 20 * 1024 * 1024;
-
 export interface MidiaRecebidaEntrada {
   tipo: TipoMensagem;
   nome: string;
@@ -39,7 +38,6 @@ export interface MidiaRecebidaEntrada {
   caption?: string;
   itemEvo: Record<string, unknown>;
 }
-
 export interface MensagemRecebidaEntrada {
   nomeInstancia: string;
   /** Número em dígitos para CRM (PN via remoteJidAlt) */
@@ -57,12 +55,10 @@ export interface MensagemRecebidaEntrada {
   recebidoEm?: number;
   midia?: MidiaRecebidaEntrada;
 }
-
 @Injectable()
 export class WhatsAppService {
   private readonly logger = new Logger('WhatsApp');
   private readonly fila = new FilaMensagensPorTelefone();
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly platform: PlatformPrismaService,
@@ -73,31 +69,37 @@ export class WhatsAppService {
     private readonly eventos: EventosService,
     private readonly arquivos: ArquivosService,
     private readonly atividades: AtividadesService,
-    @Inject(WHATSAPP_PROVIDER) private readonly provider: WhatsAppProvider,
+    @Inject(WHATSAPP_PROVIDER)
+    private readonly provider: WhatsAppProvider,
     private readonly metaProvider: MetaWhatsAppProvider,
   ) {}
-
   /** Meta Cloud API no canal real; mock só no simulador. */
-  private providerPara(conexao: { provedor?: string | null } | null | undefined): WhatsAppProvider {
+  private providerPara(
+    conexao:
+      | {
+          provedor?: string | null;
+        }
+      | null
+      | undefined,
+  ): WhatsAppProvider {
     if (conexao?.provedor === ProvedorWhatsApp.META) {
       return this.metaProvider;
     }
     return this.provider;
   }
-
   // ---------- Conexoes ----------
-
   listarConexoes(empresaId: string) {
-    return this.prisma.conexaoWhatsApp.findMany({ where: { empresaId }, orderBy: { criadoEm: 'asc' } });
+    return this.prisma.conexaoWhatsApp.findMany({
+      where: { empresaId },
+      orderBy: { criadoEm: 'asc' },
+    });
   }
-
   async criarConexao(empresaId: string, nomeInstancia: string, numero?: string) {
     const existente = await this.prisma.conexaoWhatsApp.findUnique({ where: { nomeInstancia } });
     if (existente && existente.empresaId !== empresaId) {
       throw Erros.conflito('INSTANCIA_EM_USO', 'Nome de instancia ja utilizado');
     }
     if (existente) return existente;
-
     return this.prisma.conexaoWhatsApp.create({
       data: {
         empresaId,
@@ -107,7 +109,6 @@ export class WhatsAppService {
       },
     });
   }
-
   async conectar(empresaId: string, id: string) {
     const conexao = await this.obterConexao(empresaId, id);
     if (conexao.provedor === ProvedorWhatsApp.META) {
@@ -133,7 +134,6 @@ export class WhatsAppService {
       },
     });
   }
-
   async statusConexao(empresaId: string, id: string) {
     const conexao = await this.obterConexao(empresaId, id);
     if (conexao.provedor === ProvedorWhatsApp.META) {
@@ -152,7 +152,6 @@ export class WhatsAppService {
       });
     }
     const resultado = await this.provider.statusConexao(conexao.nomeInstancia);
-
     let status = resultado.status;
     // Enquanto o QR ainda é necessário, mantém QR_CODE para a UI exibir o código
     if (
@@ -162,7 +161,6 @@ export class WhatsAppService {
     ) {
       status = 'QR_CODE';
     }
-
     return this.prisma.conexaoWhatsApp.update({
       where: { id },
       data: {
@@ -176,7 +174,6 @@ export class WhatsAppService {
       },
     });
   }
-
   async desconectar(empresaId: string, id: string) {
     const conexao = await this.obterConexao(empresaId, id);
     if (conexao.provedor === ProvedorWhatsApp.META) {
@@ -189,7 +186,6 @@ export class WhatsAppService {
       data: { status: 'DESCONECTADO' as never, qrCode: null },
     });
   }
-
   /** Garante que exista uma instancia (mock) para simulacoes de chatbot. */
   async garantirInstanciaSimulada(empresaId: string, nomeInstancia?: string): Promise<string> {
     if (nomeInstancia) {
@@ -198,13 +194,11 @@ export class WhatsAppService {
       });
       if (informada) return informada.nomeInstancia;
     }
-
     const existente = await this.prisma.conexaoWhatsApp.findFirst({
       where: { empresaId, provedor: ProvedorWhatsApp.MOCK },
       orderBy: { criadoEm: 'asc' },
     });
     if (existente) return existente.nomeInstancia;
-
     const nome = nomeInstancia ?? `mock-${empresaId.slice(0, 8)}`;
     const criada = await this.prisma.conexaoWhatsApp.create({
       data: {
@@ -216,15 +210,12 @@ export class WhatsAppService {
     });
     return criada.nomeInstancia;
   }
-
   private async obterConexao(empresaId: string, id: string) {
     const conexao = await this.prisma.conexaoWhatsApp.findFirst({ where: { id, empresaId } });
     if (!conexao) throw Erros.naoEncontrado('CONEXAO_NAO_ENCONTRADA', 'Conexao nao encontrada');
     return conexao;
   }
-
   // ---------- Mensageria ----------
-
   /**
    * Ponto central de entrada de mensagens do WhatsApp (webhook ou simulador).
    * Persiste a mensagem recebida e, quando em modo BOT, aciona o chatbot.
@@ -234,7 +225,6 @@ export class WhatsAppService {
     const chaveFila = `${entrada.nomeInstancia}:${entrada.telefone}`;
     return this.fila.enfileirar(chaveFila, () => this.processarMensagemRecebidaInterno(entrada));
   }
-
   private async processarMensagemRecebidaInterno(entrada: MensagemRecebidaEntrada) {
     const conexao = await this.prisma.conexaoWhatsApp.findUnique({
       where: { nomeInstancia: entrada.nomeInstancia },
@@ -243,13 +233,18 @@ export class WhatsAppService {
       this.logger.warn(`Mensagem para instancia desconhecida: ${entrada.nomeInstancia}`);
       return { conversaId: null, respostasBot: 0, transferido: false, ignorada: true };
     }
-
+    const empresa = await this.platform.empresa.findUnique({
+      where: { id: conexao.empresaId },
+      select: { modulos: true },
+    });
+    if (!empresa || !empresaTemModulo(empresa.modulos, 'whatsapp')) {
+      return { conversaId: null, respostasBot: 0, transferido: false, ignorada: true };
+    }
     let conversa = await this.conversas.resolverOuCriar(conexao.empresaId, {
       telefone: entrada.telefone,
       nome: entrada.nome,
       conexaoId: conexao.id,
     });
-
     // Idempotência: webhook + poller podem ver a mesma mensagem
     if (entrada.idExterno) {
       const jaExiste = await this.prisma.mensagem.findFirst({
@@ -260,12 +255,7 @@ export class WhatsAppService {
         return { conversaId: conversa.id, respostasBot: 0, transferido: false, duplicada: true };
       }
     }
-    const midiaSalva = await this.salvarMidiaRecebida(
-      conexao.empresaId,
-      conversa.id,
-      entrada,
-    );
-
+    const midiaSalva = await this.salvarMidiaRecebida(conexao.empresaId, conversa.id, entrada);
     await this.mensagens.registrar(conexao.empresaId, conversa.id, {
       direcao: DirecaoMensagem.RECEBIDA,
       tipo: midiaSalva?.tipo ?? TipoMensagem.TEXTO,
@@ -275,11 +265,9 @@ export class WhatsAppService {
       idExterno: entrada.idExterno,
       arquivoId: midiaSalva?.arquivoId ?? null,
     });
-
     if (entrada.destinoEnvio) {
       await this.persistirJidEnvio(conversa.id, conversa.estadoBot, entrada.destinoEnvio);
     }
-
     // Atendimento humano/pausado não reabre o bot — mesmo se o fluxo anterior
     // tiver ficado FINALIZADO (ex.: orçamento criado e transferido).
     if (conversa.modo === ModoAtendimento.HUMANO || conversa.modo === ModoAtendimento.PAUSADO) {
@@ -291,7 +279,6 @@ export class WhatsAppService {
       );
       return { conversaId: conversa.id, respostasBot: 0, transferido: false };
     }
-
     if (fluxoDoEstado(conversa.estadoBot) === 'FINALIZADO') {
       const jidEnvio = entrada.destinoEnvio ?? extrairJidEnvio(conversa.estadoBot);
       conversa = await this.prisma.conversa.update({
@@ -317,7 +304,6 @@ export class WhatsAppService {
         metadados: { interno: true, reabertura: true },
       });
     }
-
     if (conversa.modo !== ModoAtendimento.BOT) {
       await this.vincularArquivoOportunidade(
         conexao.empresaId,
@@ -327,11 +313,9 @@ export class WhatsAppService {
       );
       return { conversaId: conversa.id, respostasBot: 0, transferido: false };
     }
-
     // Recarrega estado após possível update de jidEnvio
     const conversaAtual = await this.prisma.conversa.findUnique({ where: { id: conversa.id } });
     const estadoBot = conversaAtual?.estadoBot ?? conversa.estadoBot;
-
     const resultado = await this.chatbot.processar(
       {
         id: conversa.id,
@@ -344,7 +328,6 @@ export class WhatsAppService {
       },
       entrada.texto,
     );
-
     if (entrada.destinoEnvio) {
       const atual = await this.prisma.conversa.findUnique({
         where: { id: conversa.id },
@@ -352,10 +335,7 @@ export class WhatsAppService {
       });
       await this.persistirJidEnvio(conversa.id, atual?.estadoBot, entrada.destinoEnvio);
     }
-
-    const destino =
-      entrada.destinoEnvio ?? extrairJidEnvio(estadoBot) ?? conversa.telefone;
-
+    const destino = entrada.destinoEnvio ?? extrairJidEnvio(estadoBot) ?? conversa.telefone;
     // Na Meta, menus viram botões/lista; no simulador, texto numa bolha.
     if (resultado.respostas.length > 0) {
       const empresaId = conexao.empresaId;
@@ -371,12 +351,9 @@ export class WhatsAppService {
           respostas,
           quoted,
           provedor,
-        }).catch((erro) =>
-          this.logger.error(`Falha envio diferido: ${(erro as Error).message}`),
-        );
+        }).catch((erro) => this.logger.error(`Falha envio diferido: ${(erro as Error).message}`));
       }, 50);
     }
-
     const oportunidadeId = resultado.oportunidadeId ?? conversa.oportunidadeId ?? null;
     await this.vincularArquivoOportunidade(
       conexao.empresaId,
@@ -384,7 +361,6 @@ export class WhatsAppService {
       oportunidadeId,
       midiaSalva?.nomeArquivo,
     );
-
     return {
       conversaId: conversa.id,
       respostasBot: resultado.respostas.length > 0 ? 1 : 0,
@@ -392,7 +368,6 @@ export class WhatsAppService {
       oportunidadeId: resultado.oportunidadeId,
     };
   }
-
   /** Envio manual por um atendente humano. */
   async enviarMensagemAtendente(
     empresaId: string,
@@ -404,7 +379,6 @@ export class WhatsAppService {
     const conexao = conversa.conexaoId
       ? await this.prisma.conexaoWhatsApp.findUnique({ where: { id: conversa.conexaoId } })
       : null;
-
     const destino = extrairJidEnvio(conversa.estadoBot) ?? conversa.telefone;
     const mensagem = await this.enviarERegistrar(empresaId, conversaId, {
       nomeInstancia: conexao?.nomeInstancia ?? 'mock',
@@ -414,7 +388,6 @@ export class WhatsAppService {
       autorUsuarioId: usuarioId,
       provedor: conexao?.provedor,
     });
-
     await this.prisma.conversa.update({
       where: { id: conversaId },
       data: {
@@ -423,10 +396,8 @@ export class WhatsAppService {
         atendenteId: usuarioId,
       },
     });
-
     return mensagem;
   }
-
   /**
    * Envia orçamento pela conversa da oportunidade e avança o funil para Negociação.
    * Grava o valor no card e, se houver PDF, envia o arquivo no WhatsApp.
@@ -434,7 +405,11 @@ export class WhatsAppService {
   async enviarOrcamento(
     empresaId: string,
     oportunidadeId: string,
-    entrada: { texto: string; valorEstimado: number; arquivoId?: string | null },
+    entrada: {
+      texto: string;
+      valorEstimado: number;
+      arquivoId?: string | null;
+    },
     usuarioId: string,
   ) {
     const oportunidade = await this.prisma.oportunidade.findFirst({
@@ -450,17 +425,14 @@ export class WhatsAppService {
     if (!oportunidade) {
       throw Erros.naoEncontrado('OPORTUNIDADE_NAO_ENCONTRADA', 'Oportunidade nao encontrada');
     }
-
     const conversa = await this.conversas.porOportunidade(empresaId, oportunidadeId);
     const conexao = conversa.conexaoId
       ? await this.prisma.conexaoWhatsApp.findUnique({ where: { id: conversa.conexaoId } })
       : null;
     const destino = extrairJidEnvio(conversa.estadoBot) ?? conversa.telefone;
     const nomeInstancia = conexao?.nomeInstancia ?? 'mock';
-
     let arquivoId = entrada.arquivoId ?? null;
     let mensagem;
-
     if (arquivoId) {
       const { arquivo, buffer } = await this.arquivos.conteudo(empresaId, arquivoId);
       await this.prisma.arquivo.update({
@@ -509,7 +481,6 @@ export class WhatsAppService {
         provedor: conexao?.provedor,
       });
     }
-
     await this.prisma.conversa.update({
       where: { id: conversa.id },
       data: {
@@ -518,7 +489,6 @@ export class WhatsAppService {
         atendenteId: usuarioId,
       },
     });
-
     const atuais = (oportunidade.dadosPersonalizados ?? {}) as Record<string, unknown>;
     await this.prisma.oportunidade.update({
       where: { id: oportunidadeId },
@@ -534,7 +504,6 @@ export class WhatsAppService {
           : {}),
       },
     });
-
     await this.eventos.registrar(this.prisma, {
       empresaId,
       oportunidadeId,
@@ -547,7 +516,6 @@ export class WhatsAppService {
       origem: OrigemHistoricoEtapa.ORCAMENTO_WHATSAPP,
       usuarioId,
     });
-
     try {
       await this.oportunidades.moverPorChave(
         empresaId,
@@ -557,13 +525,9 @@ export class WhatsAppService {
         usuarioId,
       );
     } catch (erro) {
-      this.logger.warn(
-        `Falha ao avançar funil após orçamento: ${(erro as Error).message}`,
-      );
+      this.logger.warn(`Falha ao avançar funil após orçamento: ${(erro as Error).message}`);
     }
-
     await this.agendarFollowUpOrcamento(empresaId, oportunidade, usuarioId);
-
     return {
       mensagem,
       oportunidadeId,
@@ -572,7 +536,6 @@ export class WhatsAppService {
       arquivoId,
     };
   }
-
   /** Agenda follow-up após envio; substitui FOLLOW_UP pendente do mesmo negócio. */
   private async agendarFollowUpOrcamento(
     empresaId: string,
@@ -586,7 +549,6 @@ export class WhatsAppService {
   ) {
     const responsavelId = oportunidade.responsavelId ?? usuarioId;
     if (!responsavelId) return;
-
     try {
       await this.prisma.atividade.updateMany({
         where: {
@@ -597,7 +559,6 @@ export class WhatsAppService {
         },
         data: { concluida: true, concluidaEm: new Date() },
       });
-
       const empresa = await this.platform.empresa.findUnique({
         where: { id: empresaId },
         select: { configuracoes: true },
@@ -609,7 +570,6 @@ export class WhatsAppService {
       const vencimento = new Date();
       vencimento.setDate(vencimento.getDate() + dias);
       vencimento.setHours(9, 0, 0, 0);
-
       await this.atividades.criar(empresaId, responsavelId, {
         tipo: TipoAtividade.FOLLOW_UP,
         titulo: `Follow-up orçamento ${oportunidade.codigo}`,
@@ -620,12 +580,9 @@ export class WhatsAppService {
         contatoId: oportunidade.contatoId,
       });
     } catch (erro) {
-      this.logger.warn(
-        `Falha ao agendar follow-up após orçamento: ${(erro as Error).message}`,
-      );
+      this.logger.warn(`Falha ao agendar follow-up após orçamento: ${(erro as Error).message}`);
     }
   }
-
   /**
    * Envia respostas do bot: na Meta, menus viram interactive (botões/lista);
    * no simulador, mantém o texto numerado numa bolha só.
@@ -664,7 +621,6 @@ export class WhatsAppService {
       }
       return;
     }
-
     await this.enviarERegistrar(empresaId, conversaId, {
       nomeInstancia: dados.nomeInstancia,
       telefone: dados.telefone,
@@ -674,7 +630,6 @@ export class WhatsAppService {
       provedor: dados.provedor,
     });
   }
-
   private async enviarERegistrar(
     empresaId: string,
     conversaId: string,
@@ -692,7 +647,6 @@ export class WhatsAppService {
     if (dados.provedor === ProvedorWhatsApp.META) {
       await this.assertJanelaMeta24h(conversaId);
     }
-
     const provider = this.providerPara({ provedor: dados.provedor });
     const envio = await provider.enviarTexto(
       dados.nomeInstancia,
@@ -714,7 +668,6 @@ export class WhatsAppService {
       },
     });
   }
-
   private async enviarERegistrarInterativo(
     empresaId: string,
     conversaId: string,
@@ -747,15 +700,13 @@ export class WhatsAppService {
       },
     });
   }
-
   private async assertJanelaMeta24h(conversaId: string) {
     const ultimaRecebida = await this.prisma.mensagem.findFirst({
       where: { conversaId, direcao: DirecaoMensagem.RECEBIDA },
       orderBy: { criadoEm: 'desc' },
     });
     const aberta =
-      !!ultimaRecebida &&
-      Date.now() - ultimaRecebida.criadoEm.getTime() < 24 * 60 * 60 * 1000;
+      !!ultimaRecebida && Date.now() - ultimaRecebida.criadoEm.getTime() < 24 * 60 * 60 * 1000;
     if (!aberta) {
       throw Erros.invalido(
         'META_JANELA_24H',
@@ -763,7 +714,6 @@ export class WhatsAppService {
       );
     }
   }
-
   private async salvarMidiaRecebida(
     empresaId: string,
     conversaId: string,
@@ -776,14 +726,11 @@ export class WhatsAppService {
   } | null> {
     const midia = entrada.midia;
     if (!midia) return null;
-
     const nomeArquivo = midia.nome || 'arquivo';
     const conteudo = midia.caption?.trim() || entrada.texto.trim() || nomeArquivo;
-
     if (!this.provider.baixarMidia) {
       return { tipo: midia.tipo, conteudo, arquivoId: null, nomeArquivo };
     }
-
     try {
       const baixada = await this.provider.baixarMidia(entrada.nomeInstancia, midia.itemEvo);
       if (!baixada) {
@@ -796,7 +743,6 @@ export class WhatsAppService {
         );
         return { tipo: midia.tipo, conteudo, arquivoId: null, nomeArquivo };
       }
-
       const arquivo = await this.arquivos.enviar(empresaId, null, {
         nome: nomeArquivo || baixada.nome,
         tipoMime: baixada.mime || midia.mime,
@@ -816,7 +762,6 @@ export class WhatsAppService {
       return { tipo: midia.tipo, conteudo, arquivoId: null, nomeArquivo };
     }
   }
-
   private async vincularArquivoOportunidade(
     empresaId: string,
     arquivoId: string | null | undefined,
@@ -851,7 +796,6 @@ export class WhatsAppService {
       );
     }
   }
-
   private async persistirJidEnvio(
     conversaId: string,
     estadoBot: unknown,
@@ -868,15 +812,21 @@ export class WhatsAppService {
     });
   }
 }
-
 function extrairJidEnvio(estadoBot: unknown): string | null {
   if (!estadoBot || typeof estadoBot !== 'object' || Array.isArray(estadoBot)) return null;
-  const jid = (estadoBot as { jidEnvio?: unknown }).jidEnvio;
+  const jid = (
+    estadoBot as {
+      jidEnvio?: unknown;
+    }
+  ).jidEnvio;
   return typeof jid === 'string' && jid.length > 0 ? jid : null;
 }
-
 function fluxoDoEstado(estadoBot: unknown): string | undefined {
   if (!estadoBot || typeof estadoBot !== 'object' || Array.isArray(estadoBot)) return undefined;
-  const fluxo = (estadoBot as { fluxo?: unknown }).fluxo;
+  const fluxo = (
+    estadoBot as {
+      fluxo?: unknown;
+    }
+  ).fluxo;
   return typeof fluxo === 'string' ? fluxo : undefined;
 }

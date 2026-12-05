@@ -16,10 +16,7 @@ import { Erros } from '../../common/erros/erros';
 import { ArquivosService } from '../arquivos/arquivos.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
-import {
-  calcularCustoAposEntrada,
-  precisaCustoReferenciaSaldo,
-} from '../produtos/custo-medio';
+import { calcularCustoAposEntrada, precisaCustoReferenciaSaldo } from '../produtos/custo-medio';
 import { parsearNfeXml, type NfeXmlParseado } from './nfe-xml.parser';
 
 type ConfirmarInput = z.infer<typeof confirmarNotaEntradaSchema>;
@@ -44,17 +41,7 @@ export class NotasEntradaService {
     private readonly arquivos: ArquivosService,
   ) {}
 
-  private async exigirEcolume(empresaId: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.naoEncontrado(
-        'NOTA_ENTRADA_INDISPONIVEL',
-        'Importacao de XML nao esta disponivel para esta empresa',
-      );
-    }
-  }
-
   private async exigirImportar(empresaId: string, ator: Ator) {
-    await this.exigirEcolume(empresaId);
     const ctx = await this.permissoes.resolver({
       id: ator.id,
       empresaId,
@@ -73,10 +60,9 @@ export class NotasEntradaService {
     return Boolean(existente);
   }
 
-  /** ECOL-25 — leitura da aba Fiscal. Mutação exige IMPORTAR_XML. */
+  /** leitura da aba Fiscal. Mutação exige IMPORTAR_XML. */
   async listar(empresaId: string, ator: Ator) {
     void ator;
-    await this.exigirEcolume(empresaId);
     const notas = await this.prisma.notaEntrada.findMany({
       where: { empresaId },
       orderBy: [{ emitidoEm: 'desc' }, { criadoEm: 'desc' }],
@@ -103,7 +89,6 @@ export class NotasEntradaService {
 
   async obter(empresaId: string, id: string, ator: Ator) {
     void ator;
-    await this.exigirEcolume(empresaId);
     const nota = await this.prisma.notaEntrada.findFirst({
       where: { id, empresaId },
       include: {
@@ -111,7 +96,8 @@ export class NotasEntradaService {
         itens: { orderBy: { numeroItem: 'asc' } },
       },
     });
-    if (!nota) throw Erros.naoEncontrado('NOTA_ENTRADA_NAO_ENCONTRADA', 'Nota de entrada nao encontrada');
+    if (!nota)
+      throw Erros.naoEncontrado('NOTA_ENTRADA_NAO_ENCONTRADA', 'Nota de entrada nao encontrada');
     return {
       ...nota,
       valorTotal: Number(nota.valorTotal),
@@ -581,7 +567,12 @@ export class NotasEntradaService {
           throw Erros.conflito('CHAVE_DUPLICADA', 'Esta NF-e ja foi importada nesta empresa');
         }
 
-        const fornecedor = await this.resolverFornecedor(tx, empresaId, nfe, dto.aliquotaStFornecedor);
+        const fornecedor = await this.resolverFornecedor(
+          tx,
+          empresaId,
+          nfe,
+          dto.aliquotaStFornecedor,
+        );
 
         const itensCriados: Array<{ produtoId: string; numeroItem: number }> = [];
         for (const itemXml of nfe.itens) {
@@ -630,8 +621,9 @@ export class NotasEntradaService {
             itens: {
               create: nfe.itens.map((itemXml) => {
                 const decisao = decisoes.get(itemXml.numeroItem)!;
-                const produtoId = itensCriados.find((i) => i.numeroItem === itemXml.numeroItem)!
-                  .produtoId;
+                const produtoId = itensCriados.find(
+                  (i) => i.numeroItem === itemXml.numeroItem,
+                )!.produtoId;
                 return {
                   empresaId,
                   produtoId,
@@ -691,7 +683,12 @@ export class NotasEntradaService {
     empresaId: string,
     lotes: ConfirmarInput[],
     ator: Ator,
-  ): Promise<Array<{ ok: true; nota: Awaited<ReturnType<NotasEntradaService['confirmar']>> } | { ok: false; codigo: string; mensagem: string; chaveAcesso?: string }>> {
+  ): Promise<
+    Array<
+      | { ok: true; nota: Awaited<ReturnType<NotasEntradaService['confirmar']>> }
+      | { ok: false; codigo: string; mensagem: string; chaveAcesso?: string }
+    >
+  > {
     const resultados = [];
     for (const dto of lotes) {
       try {
@@ -810,8 +807,7 @@ export class NotasEntradaService {
 
     // criar
     const controla = decisao.controlaEstoque ?? true;
-    const descricaoComercial =
-      decisao.descricaoComercial?.trim() || item.descricao;
+    const descricaoComercial = decisao.descricaoComercial?.trim() || item.descricao;
     const criado = await tx.produto.create({
       data: {
         empresaId,
@@ -836,8 +832,8 @@ export class NotasEntradaService {
     await tx.$executeRaw`
       UPDATE "produtos"
       SET "codigoInterno" = ${codigo}
-      WHERE "id" = ${criado.id}
-        AND "empresaId" = ${empresaId}
+      WHERE "id" = ${criado.id}::uuid
+        AND "empresaId" = ${empresaId}::uuid
         AND "codigoInterno" IS NULL
     `;
     return criado.id;
@@ -912,7 +908,7 @@ export class NotasEntradaService {
   ) {
     await tx.$queryRaw`
       SELECT 1 FROM "produtos"
-      WHERE "id" = ${produto.id} AND "empresaId" = ${empresaId}
+      WHERE "id" = ${produto.id}::uuid AND "empresaId" = ${empresaId}::uuid
       FOR UPDATE
     `;
     const atual = await tx.produto.findFirstOrThrow({

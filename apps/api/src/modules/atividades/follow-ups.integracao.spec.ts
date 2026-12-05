@@ -23,27 +23,19 @@ import { OportunidadesService } from '../oportunidades/oportunidades.service';
 import { OrcamentosService } from '../orcamentos/orcamentos.service';
 import { AtividadesService } from './atividades.service';
 import { FollowUpsService } from './follow-ups.service';
-
 const ATIVO =
-  process.env.ECOL_FOLLOWUP === '1' ||
-  process.env.ECOL_ENTREGA === '1' ||
-  process.env.ECOL_KANBAN === '1';
-
+  process.env.TESTE_FOLLOWUP === '1' ||
+  process.env.TESTE_ENTREGA === '1' ||
+  process.env.TESTE_KANBAN === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
-describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
+describe.skipIf(!ATIVO)('Follow-up e sininho', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const campos = new CamposPersonalizadosService(operacional as never);
-  const contatos = new ContatosService(
-    operacional as never,
-    platform as never,
-    campos,
-    permissoes,
-  );
+  const contatos = new ContatosService(operacional as never, platform as never, campos, permissoes);
   const eventos = new EventosService(operacional as never);
   const produtos = new ProdutosService(operacional as never, auditoria, permissoes);
   const negocios = new OportunidadesService(
@@ -64,29 +56,30 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
     {} as never,
   );
   const atividades = new AtividadesService(operacional as never, eventos, permissoes);
-  const followUps = new FollowUpsService(
-    operacional as never,
-    platform as never,
-    eventos,
-    permissoes,
-  );
-
-  let ecolumeId = '';
-  let padraoId = '';
+  const followUps = new FollowUpsService(operacional as never, platform as never, eventos);
+  let empresaPrincipalId = '';
+  let empresaSecundariaId = '';
   let usuarioId = '';
   let clienteId = '';
   let parceiroId = '';
-
   beforeAll(async () => {
-    const ecolume = await platform.empresa.create({
+    const comercial = await platform.empresa.create({
       data: {
         nome: `FU21 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: {
-          personalizacaoComercial: 'ECOLUME',
           onboardingConcluido: true,
           diasOrcamentoSemMovimentacao: 7,
+        },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
         },
       },
     });
@@ -94,26 +87,34 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
       data: {
         nome: `FU21P ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, padrao.id);
-    ecolumeId = ecolume.id;
-    padraoId = padrao.id;
-
+    empresas.push(comercial.id, padrao.id);
+    empresaPrincipalId = comercial.id;
+    empresaSecundariaId = padrao.id;
     const user = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: `User ${sufixo}`,
         email: `fu21-${sufixo}@teste.local`,
         senhaHash: 'x',
         perfil: PerfilUsuario.PROPRIETARIO,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     usuarioId = user.id;
-
-    for (const empresaId of [ecolumeId, padraoId]) {
+    for (const empresaId of [empresaPrincipalId, empresaSecundariaId]) {
       const existe = await operacional.etapaFunil.findFirst({
         where: { empresaId, chaveSistema: 'NOVO_CONTATO' },
       });
@@ -129,21 +130,22 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
           },
         });
       }
-      if (empresaId === padraoId) {
-        await operacional.etapaFunil.create({
-          data: {
-            empresaId,
-            nome: 'Qualificação',
-            ordem: 2,
-            tipo: 'ABERTA',
-            chaveSistema: 'QUALIFICACAO',
-            ativo: true,
-          },
-        }).catch(() => undefined);
+      if (empresaId === empresaSecundariaId) {
+        await operacional.etapaFunil
+          .create({
+            data: {
+              empresaId,
+              nome: 'Qualificação',
+              ordem: 2,
+              tipo: 'ABERTA',
+              chaveSistema: 'QUALIFICACAO',
+              ativo: true,
+            },
+          })
+          .catch(() => undefined);
       }
     }
-
-    const cli = await contatos.criar(ecolumeId, {
+    const cli = await contatos.criar(empresaPrincipalId, {
       nome: `Cliente ${sufixo}`,
       telefone: '11977770001',
       natureza: NaturezaPessoa.PF,
@@ -151,7 +153,7 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
       dadosPersonalizados: {},
     });
     clienteId = cli.id as string;
-    const par = await contatos.criar(ecolumeId, {
+    const par = await contatos.criar(empresaPrincipalId, {
       nome: `Parceiro ${sufixo}`,
       telefone: '11977770002',
       natureza: NaturezaPessoa.PF,
@@ -162,14 +164,19 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
       dadosPersonalizados: {},
     });
     parceiroId = par.id as string;
-  }, 60_000);
-
+  }, 60000);
   afterAll(async () => {
     for (const empresaId of empresas) {
       await operacional.atividade.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.eventoOportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.historicoEtapaOportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.itemOrcamento.deleteMany({ where: { orcamento: { empresaId } } }).catch(() => undefined);
+      await operacional.eventoOportunidade
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
+      await operacional.historicoEtapaOportunidade
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
+      await operacional.itemOrcamento
+        .deleteMany({ where: { orcamento: { empresaId } } })
+        .catch(() => undefined);
       await operacional.orcamento.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.oportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.contato.deleteMany({ where: { empresaId } }).catch(() => undefined);
@@ -179,11 +186,10 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 60_000);
-
+  }, 60000);
   async function negocioComOrcEnviado(diasAtras: number, relogio = new Date()) {
     const neg = await negocios.criar(
-      ecolumeId,
+      empresaPrincipalId,
       {
         contatoId: clienteId,
         origemNegocio: OrigemNegocio.VIA_PARCEIRO,
@@ -194,106 +200,103 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
       },
       { usuarioId },
     );
-    const orc = await orcamentos.criar(ecolumeId, usuarioId, {
+    const orc = await orcamentos.criar(empresaPrincipalId, usuarioId, {
       oportunidadeId: neg.id,
       itens: [{ nome: 'Item', quantidade: 1, precoUnitario: 10, unidade: 'un', precoManual: true }],
     });
-    await orcamentos.marcarEnviado(ecolumeId, orc.id);
-    const enviadoEm = new Date(relogio.getTime() - diasAtras * 86_400_000);
+    await orcamentos.marcarEnviado(empresaPrincipalId, orc.id);
+    const enviadoEm = new Date(relogio.getTime() - diasAtras * 86400000);
     await operacional.orcamento.update({
       where: { id: orc.id },
       data: { enviadoEm, status: StatusOrcamento.ENVIADO },
     });
     return { neg, orc };
   }
-
   it('1+2+3: antes/limite/após 7 dias e prazo config', async () => {
     const agora = new Date('2026-10-27T15:00:00.000Z');
     await negocioComOrcEnviado(6, agora);
-    let r = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId, agora);
+    let r = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId, agora);
     const antes = await operacional.atividade.count({
-      where: { empresaId: ecolumeId, titulo: { startsWith: 'Follow-up ORC' }, concluida: false },
+      where: {
+        empresaId: empresaPrincipalId,
+        titulo: { startsWith: 'Follow-up ORC' },
+        concluida: false,
+      },
     });
     expect(antes).toBe(0);
-
     const { neg } = await negocioComOrcEnviado(7, agora);
-    r = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId, agora);
+    r = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId, agora);
     expect(r.criados).toBeGreaterThanOrEqual(1);
     expect(r.dias).toBe(7);
-
     const fu = await operacional.atividade.findFirst({
       where: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         oportunidadeId: neg.id,
         tipo: TipoAtividade.FOLLOW_UP,
         concluida: false,
       },
     });
     expect(fu?.titulo).toContain(tituloFollowUpOrc(neg.codigo).slice(0, 12));
-
     // Após o limite (8 dias)
     const { neg: n8 } = await negocioComOrcEnviado(8, agora);
-    r = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId, agora);
+    r = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId, agora);
     expect(
       await operacional.atividade.findFirst({
-        where: { empresaId: ecolumeId, oportunidadeId: n8.id, concluida: false },
+        where: { empresaId: empresaPrincipalId, oportunidadeId: n8.id, concluida: false },
       }),
     ).toBeTruthy();
-
     await platform.empresa.update({
-      where: { id: ecolumeId },
-      data: { configuracoes: {
-        personalizacaoComercial: 'ECOLUME',
-        onboardingConcluido: true,
-        diasOrcamentoSemMovimentacao: 3,
-      } },
+      where: { id: empresaPrincipalId },
+      data: {
+        configuracoes: {
+          onboardingConcluido: true,
+          diasOrcamentoSemMovimentacao: 3,
+        },
+      },
     });
     const { neg: n3 } = await negocioComOrcEnviado(3, agora);
-    r = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId, agora);
+    r = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId, agora);
     expect(
       await operacional.atividade.findFirst({
-        where: { empresaId: ecolumeId, oportunidadeId: n3.id, concluida: false },
+        where: { empresaId: empresaPrincipalId, oportunidadeId: n3.id, concluida: false },
       }),
     ).toBeTruthy();
-
     await platform.empresa.update({
-      where: { id: ecolumeId },
-      data: { configuracoes: {
-        personalizacaoComercial: 'ECOLUME',
-        onboardingConcluido: true,
-        diasOrcamentoSemMovimentacao: 7,
-      } },
+      where: { id: empresaPrincipalId },
+      data: {
+        configuracoes: {
+          onboardingConcluido: true,
+          diasOrcamentoSemMovimentacao: 7,
+        },
+      },
     });
-  }, 90_000);
-
+  }, 90000);
   it('4+5: convertidos/recusados/perdidos e vários ORC sem duplicar', async () => {
     const { neg, orc } = await negocioComOrcEnviado(10);
-    const orc2 = await orcamentos.criar(ecolumeId, usuarioId, {
+    const orc2 = await orcamentos.criar(empresaPrincipalId, usuarioId, {
       oportunidadeId: neg.id,
       itens: [{ nome: 'B', quantidade: 1, precoUnitario: 5, unidade: 'un', precoManual: true }],
     });
-    await orcamentos.marcarEnviado(ecolumeId, orc2.id);
+    await orcamentos.marcarEnviado(empresaPrincipalId, orc2.id);
     await operacional.orcamento.update({
       where: { id: orc2.id },
       data: {
         status: StatusOrcamento.ENVIADO,
-        enviadoEm: new Date(Date.now() - 10 * 86_400_000),
+        enviadoEm: new Date(Date.now() - 10 * 86400000),
       },
     });
-
-    const r1 = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId);
-    const r2 = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId);
+    const r1 = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId);
+    const r2 = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId);
     expect(r2.criados).toBe(0);
     const pendentes = await operacional.atividade.count({
       where: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         oportunidadeId: neg.id,
         tipo: TipoAtividade.FOLLOW_UP,
         concluida: false,
       },
     });
     expect(pendentes).toBe(1);
-
     await operacional.orcamento.update({
       where: { id: orc.id },
       data: { status: StatusOrcamento.CONVERTIDO },
@@ -307,21 +310,24 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
       where: { oportunidadeId: neg.id, concluida: false },
       data: { concluida: true, concluidaEm: new Date(), resultadoConclusao: 'limpo' },
     });
-    const r3 = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId);
+    const r3 = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId);
     expect(
       await operacional.atividade.count({
-        where: { oportunidadeId: neg.id, concluida: false, titulo: { startsWith: 'Follow-up ORC' } },
+        where: {
+          oportunidadeId: neg.id,
+          concluida: false,
+          titulo: { startsWith: 'Follow-up ORC' },
+        },
       }),
     ).toBe(0);
     void r1;
     void r3;
-
     const { neg: perd } = await negocioComOrcEnviado(10);
     await operacional.oportunidade.update({
       where: { id: perd.id },
       data: { fechadaEm: new Date() },
     });
-    await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId);
+    await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId);
     expect(
       await operacional.atividade.count({
         where: {
@@ -331,35 +337,38 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
         },
       }),
     ).toBe(0);
-  }, 90_000);
-
+  }, 90000);
   it('6+7+8: concorrência, conclusão com resultado, sem recriação imediata', async () => {
     const { neg } = await negocioComOrcEnviado(8);
     const [a, b] = await Promise.all([
-      followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId),
-      followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId),
+      followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId),
+      followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId),
     ]);
     expect((a.criados ?? 0) + (b.criados ?? 0)).toBeLessThanOrEqual(1);
     const fu = await operacional.atividade.findFirstOrThrow({
       where: { oportunidadeId: neg.id, concluida: false, tipo: TipoAtividade.FOLLOW_UP },
     });
-
     const conc = await atividades.concluirFollowUp(
-      ecolumeId,
+      empresaPrincipalId,
       fu.id,
       { resultado: 'Cliente pediu nova visita' },
       usuarioId,
     );
     expect(conc.resultadoConclusao).toBe('Cliente pediu nova visita');
     const dup = await atividades.concluirFollowUp(
-      ecolumeId,
+      empresaPrincipalId,
       fu.id,
       { resultado: 'outro' },
       usuarioId,
     );
-    expect((dup as { idempotente?: boolean }).idempotente).toBe(true);
+    expect(
+      (
+        dup as {
+          idempotente?: boolean;
+        }
+      ).idempotente,
+    ).toBe(true);
     expect(dup.resultadoConclusao).toBe('Cliente pediu nova visita');
-
     const ev = await operacional.eventoOportunidade.findFirst({
       where: {
         oportunidadeId: neg.id,
@@ -367,36 +376,34 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
       },
     });
     expect(ev).toBeTruthy();
-
-    const r = await followUps.garantirFollowUpsOrcamentoEcolume(ecolumeId);
+    const r = await followUps.garantirFollowUpsOrcamentoComercial(empresaPrincipalId);
     expect(r.criados).toBe(0);
-  }, 90_000);
-
-  it('9+10+11: sininho, multiempresa e legado sem misturar', async () => {
-    const resumo = await atividades.resumoAgenda(ecolumeId, {
+  }, 90000);
+  it('9+10+11: sininho e acompanhamento de orçamentos sem misturar empresas', async () => {
+    const resumo = await atividades.resumoAgenda(empresaPrincipalId, {
       id: usuarioId,
       perfil: PerfilUsuario.PROPRIETARIO,
     });
     expect(resumo).toHaveProperty('doDia');
     expect(resumo).toHaveProperty('atrasadas');
     expect(resumo).toHaveProperty('itens');
-
-    // Legado: cria negócio parado na empresa sem flag
+    // Legado: cria negócio parado na segunda empresa
     const etapa = await operacional.etapaFunil.findFirstOrThrow({
-      where: { empresaId: padraoId, ativo: true },
+      where: { empresaId: empresaSecundariaId, ativo: true },
     });
     const userPad = await platform.usuario.create({
       data: {
-        empresaId: padraoId,
+        empresaId: empresaSecundariaId,
         nome: `Pad ${sufixo}`,
         email: `fu21p-${sufixo}@teste.local`,
         senhaHash: 'x',
         perfil: PerfilUsuario.PROPRIETARIO,
+        concessoes: { create: { empresaId: empresaSecundariaId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     const cliPad = await operacional.contato.create({
       data: {
-        empresaId: padraoId,
+        empresaId: empresaSecundariaId,
         nome: 'Cli pad',
         telefone: '11966660001',
         telefoneNormalizado: `1196666${sufixo.slice(0, 4)}`,
@@ -405,37 +412,47 @@ describe.skipIf(!ATIVO)('ECOL-21 Follow-up e sininho', () => {
     });
     const oppPad = await operacional.oportunidade.create({
       data: {
-        empresaId: padraoId,
+        empresaId: empresaSecundariaId,
         codigo: `OP-${sufixo.slice(0, 4)}`,
         titulo: 'Parado',
         contatoId: cliPad.id,
         etapaId: etapa.id,
         responsavelId: userPad.id,
-        atualizadoEm: new Date(Date.now() - 10 * 86_400_000),
+        atualizadoEm: new Date(Date.now() - 10 * 86400000),
+      },
+    });
+    await operacional.orcamento.create({
+      data: {
+        empresaId: empresaSecundariaId,
+        oportunidadeId: oppPad.id,
+        numero: `ORC-FU-${sufixo}`,
+        versao: 1,
+        status: StatusOrcamento.ENVIADO,
+        total: 10,
+        subtotal: 10,
+        enviadoEm: new Date(Date.now() - 10 * 86400000),
       },
     });
     // forçar atualizadoEm antigo (updatedAt)
     await operacional.$executeRaw`
-      UPDATE oportunidades SET "atualizadoEm" = NOW() - INTERVAL '10 days' WHERE id = ${oppPad.id}
+      UPDATE oportunidades SET "atualizadoEm" = NOW() - INTERVAL '10 days' WHERE id = ${oppPad.id}::uuid
     `;
-
-    await followUps.garantirParaEmpresa(padraoId);
+    await followUps.garantirParaEmpresa(empresaSecundariaId);
     const legado = await operacional.atividade.findFirst({
       where: {
-        empresaId: padraoId,
-        titulo: { startsWith: 'Negócio parado' },
+        empresaId: empresaSecundariaId,
+        oportunidadeId: oppPad.id,
         concluida: false,
       },
     });
     expect(legado).toBeTruthy();
-
-    await followUps.garantirParaEmpresa(ecolumeId);
+    await followUps.garantirParaEmpresa(empresaPrincipalId);
     const legadoNaEco = await operacional.atividade.count({
       where: {
-        empresaId: ecolumeId,
-        titulo: { startsWith: 'Negócio parado' },
+        empresaId: empresaPrincipalId,
+        oportunidadeId: oppPad.id,
       },
     });
     expect(legadoNaEco).toBe(0);
-  }, 90_000);
+  }, 90000);
 });

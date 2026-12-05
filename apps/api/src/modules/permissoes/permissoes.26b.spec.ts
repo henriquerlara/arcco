@@ -1,17 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import {
-  PerfilUsuario,
-  PermissaoComercial,
-  PersonalizacaoComercial,
-} from '@arcco/contratos';
+import { PerfilUsuario, PermissaoComercial } from '@arcco/contratos';
 import type { PlatformPrismaService } from '../../database/platform-prisma.service';
 import { PermissoesService } from './permissoes.service';
-
 const auditoria = {
   registrarPermissao: async () => undefined,
 } as unknown as import('../auditoria/auditoria.service').AuditoriaService;
-
-describe('ECOL-26b PermissoesService definir/conjuntos', () => {
+describe('PermissoesService definir/conjuntos', () => {
   function montar() {
     const concessoes: Array<{
       empresaId: string;
@@ -26,42 +20,85 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
       chaves: string[];
     }> = [];
     let seq = 0;
-
     const api = {
       empresa: {
         findUnique: async () => ({
-          configuracoes: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME },
+          configuracoes: {},
         }),
       },
       usuario: {
-        findFirst: async ({ where }: { where: { id: string; empresaId: string } }) => {
+        findFirst: async ({
+          where,
+        }: {
+          where: {
+            id: string;
+            empresaId: string;
+          };
+        }) => {
           if (where.id === 'admin') {
-            return { id: 'admin', perfil: PerfilUsuario.PROPRIETARIO, nome: 'A', email: 'a@x', ativo: true };
+            return {
+              id: 'admin',
+              perfil: PerfilUsuario.PROPRIETARIO,
+              nome: 'A',
+              email: 'a@x',
+              ativo: true,
+            };
           }
           if (where.id === 'vend') {
-            return { id: 'vend', perfil: PerfilUsuario.VENDEDOR, nome: 'V', email: 'v@x', ativo: true };
+            return {
+              id: 'vend',
+              perfil: PerfilUsuario.VENDEDOR,
+              nome: 'V',
+              email: 'v@x',
+              ativo: true,
+            };
           }
           if (where.id === 'gestor') {
-            return { id: 'gestor', perfil: PerfilUsuario.GESTOR, nome: 'G', email: 'g@x', ativo: true };
+            return {
+              id: 'gestor',
+              perfil: PerfilUsuario.GESTOR,
+              nome: 'G',
+              email: 'g@x',
+              ativo: true,
+            };
           }
           return null;
         },
       },
       $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(api),
       concessaoPermissao: {
-        findMany: async ({ where }: { where: { empresaId: string; usuarioId: string } }) =>
+        findMany: async ({
+          where,
+        }: {
+          where: {
+            empresaId: string;
+            usuarioId: string;
+          };
+        }) =>
           concessoes
             .filter((c) => c.empresaId === where.empresaId && c.usuarioId === where.usuarioId)
             .map((c) => ({ chave: c.chave, conjuntoId: c.conjuntoId ?? null })),
         create: async ({
           data,
         }: {
-          data: { empresaId: string; usuarioId: string; chave: string; conjuntoId?: string | null };
+          data: {
+            empresaId: string;
+            usuarioId: string;
+            chave: string;
+            conjuntoId?: string | null;
+          };
         }) => {
           concessoes.push(data);
           return data;
         },
-        deleteMany: async ({ where }: { where: { empresaId: string; usuarioId: string } }) => {
+        deleteMany: async ({
+          where,
+        }: {
+          where: {
+            empresaId: string;
+            usuarioId: string;
+          };
+        }) => {
           for (let i = concessoes.length - 1; i >= 0; i -= 1) {
             if (
               concessoes[i].empresaId === where.empresaId &&
@@ -73,16 +110,32 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
         },
       },
       conjuntoPermissao: {
-        findMany: async ({ where }: { where: { empresaId: string } }) =>
-          conjuntos.filter((c) => c.empresaId === where.empresaId),
-        findFirst: async ({ where }: { where: { id?: string; empresaId: string } }) =>
+        findMany: async ({
+          where,
+        }: {
+          where: {
+            empresaId: string;
+          };
+        }) => conjuntos.filter((c) => c.empresaId === where.empresaId),
+        findFirst: async ({
+          where,
+        }: {
+          where: {
+            id?: string;
+            empresaId: string;
+          };
+        }) =>
           conjuntos.find(
             (c) => c.empresaId === where.empresaId && (!where.id || c.id === where.id),
           ) ?? null,
         create: async ({
           data,
         }: {
-          data: { empresaId: string; nome: string; chaves: string[] };
+          data: {
+            empresaId: string;
+            nome: string;
+            chaves: string[];
+          };
         }) => {
           const c = { id: `cj-${++seq}`, ...data };
           conjuntos.push(c);
@@ -92,34 +145,42 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
           where,
           data,
         }: {
-          where: { id: string };
-          data: { nome?: string; chaves?: string[] };
+          where: {
+            id: string;
+          };
+          data: {
+            nome?: string;
+            chaves?: string[];
+          };
         }) => {
           const c = conjuntos.find((x) => x.id === where.id)!;
           Object.assign(c, data);
           return c;
         },
-        delete: async ({ where }: { where: { id: string } }) => {
+        delete: async ({
+          where,
+        }: {
+          where: {
+            id: string;
+          };
+        }) => {
           const i = conjuntos.findIndex((x) => x.id === where.id);
           if (i >= 0) conjuntos.splice(i, 1);
         },
       },
     };
-
     return {
       concessoes,
       conjuntos,
       servico: new PermissoesService(api as unknown as PlatformPrismaService, auditoria),
     };
   }
-
   const admin = {
     id: 'admin',
     empresaId: 'emp',
     perfil: PerfilUsuario.PROPRIETARIO,
   };
-
-  it('admin define permissões; gestor não administra', async () => {
+  it('proprietário e gestor definem permissões', async () => {
     const { servico, concessoes } = montar();
     await servico.definir(
       'emp',
@@ -131,16 +192,14 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
       PermissaoComercial.ABA_AGENDA,
       PermissaoComercial.ESCOPO_AGENDA_PROPRIAS,
     ]);
-
     await expect(
       servico.definir('emp', 'vend', [PermissaoComercial.VER_CUSTOS], {
         id: 'gestor',
         empresaId: 'emp',
         perfil: PerfilUsuario.GESTOR,
       }),
-    ).rejects.toMatchObject({ codigo: 'SEM_PERMISSAO' });
+    ).resolves.toMatchObject({ concedidas: [PermissaoComercial.VER_CUSTOS] });
   });
-
   it('bloqueia autoelevação e edição de admin', async () => {
     const { servico } = montar();
     await expect(
@@ -149,26 +208,28 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
         empresaId: 'emp',
         perfil: PerfilUsuario.GESTOR,
       }),
-    ).rejects.toMatchObject({ codigo: 'SEM_PERMISSAO' });
-
+    ).rejects.toMatchObject({ codigo: 'AUTOELEVACAO' });
     await expect(
       servico.definir('emp', 'admin', [PermissaoComercial.VER_CUSTOS], admin),
     ).rejects.toMatchObject({ codigo: 'ADMIN_IMUTAVEL' });
   });
-
   it('conjunto é template: atualizar não muda usuário; aplicar copia', async () => {
     const { servico, concessoes, conjuntos } = montar();
     const cj = await servico.criarConjunto(
       'emp',
-      { nome: 'Vendas', chaves: [PermissaoComercial.ABA_NEGOCIOS, PermissaoComercial.VER_NEGOCIOS_TODOS] },
+      {
+        nome: 'Vendas',
+        chaves: [PermissaoComercial.ABA_NEGOCIOS, PermissaoComercial.VER_NEGOCIOS_TODOS],
+      },
       admin,
     );
     await servico.aplicarConjunto('emp', cj.id, 'vend', admin);
-    expect(concessoes.filter((c) => c.usuarioId === 'vend').map((c) => c.chave).sort()).toEqual([
-      PermissaoComercial.ABA_NEGOCIOS,
-      PermissaoComercial.VER_NEGOCIOS_TODOS,
-    ]);
-
+    expect(
+      concessoes
+        .filter((c) => c.usuarioId === 'vend')
+        .map((c) => c.chave)
+        .sort(),
+    ).toEqual([PermissaoComercial.ABA_NEGOCIOS, PermissaoComercial.VER_NEGOCIOS_TODOS]);
     await servico.atualizarConjunto(
       'emp',
       cj.id,
@@ -181,7 +242,6 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
       PermissaoComercial.ABA_NEGOCIOS,
     );
   });
-
   it('revogação efetiva na resolução seguinte', async () => {
     const { servico } = montar();
     await servico.definir('emp', 'vend', [PermissaoComercial.VER_CUSTOS], admin);
@@ -190,14 +250,13 @@ describe('ECOL-26b PermissoesService definir/conjuntos', () => {
       empresaId: 'emp',
       perfil: PerfilUsuario.VENDEDOR,
     });
-    expect(ctx.modo === 'ecolume' && ctx.chaves.has(PermissaoComercial.VER_CUSTOS)).toBe(true);
-
-    await servico.definir('emp', 'vend', [], admin);
+    expect(ctx.modo === 'comercial' && ctx.chaves.has(PermissaoComercial.VER_CUSTOS)).toBe(true);
+    await servico.definir('emp', 'vend', [PermissaoComercial.ABA_NEGOCIOS], admin);
     ctx = await servico.resolver({
       id: 'vend',
       empresaId: 'emp',
       perfil: PerfilUsuario.VENDEDOR,
     });
-    expect(ctx.modo === 'ecolume' && ctx.chaves.has(PermissaoComercial.VER_CUSTOS)).toBe(false);
+    expect(ctx.modo === 'comercial' && ctx.chaves.has(PermissaoComercial.VER_CUSTOS)).toBe(false);
   });
 });

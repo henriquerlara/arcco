@@ -15,7 +15,7 @@ export interface FocusNfeStatus {
   emailDanfeDisponivel?: boolean;
 }
 
-/** ECOL-28b — evento fiscal da NF-e (CC-e ou e-mail). */
+/** evento fiscal da NF-e (CC-e ou e-mail). */
 export type EventoNotaFiscalResumo = {
   id: string;
   tipo: 'CCE' | 'EMAIL' | string;
@@ -79,7 +79,7 @@ export type PreparacaoNfePedido = {
     tratamentoSt?: string | null;
     informacoesComplementaresNfe?: string | null;
   };
-  /** ECOL-28b */
+  /** */
   emailDestinatarioPadrao?: string | null;
   emailDanfeReal?: boolean;
   pendencias: PendenciaFiscalNfe[];
@@ -120,7 +120,7 @@ export const servicoNotasFiscais = {
     return http.post(`/notas-fiscais/${id}/sincronizar`).then(desembrulhar<NotaFiscal>);
   },
 
-  /** ECOL-24 */
+  /** */
   prepararPedido(pedidoId: string): Promise<PreparacaoNfePedido> {
     return http.get(`/pedidos/${pedidoId}/nfe/preparar`).then(desembrulhar<PreparacaoNfePedido>);
   },
@@ -152,11 +152,8 @@ export const servicoNotasFiscais = {
       .then(desembrulhar<NotaFiscal & { limitacao?: string }>);
   },
 
-  /** ECOL-28b */
-  cartaCorrecao(
-    id: string,
-    dados: { correcao: string },
-  ): Promise<ResultadoCartaCorrecao> {
+  /** */
+  cartaCorrecao(id: string, dados: { correcao: string }): Promise<ResultadoCartaCorrecao> {
     return http
       .post(`/notas-fiscais/${id}/carta-correcao`, dados)
       .then(desembrulhar<ResultadoCartaCorrecao>);
@@ -170,7 +167,7 @@ export const servicoNotasFiscais = {
     return http.get('/fiscal/status-homologacao').then(desembrulhar<StatusHomologacaoFiscal>);
   },
 
-  /** ECOL-25 */
+  /** */
   listarEmitidas(): Promise<NotaEmitidaFiscal[]> {
     return http.get('/fiscal/notas-emitidas').then(desembrulhar<NotaEmitidaFiscal[]>);
   },

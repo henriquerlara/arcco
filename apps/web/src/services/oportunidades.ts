@@ -1,11 +1,5 @@
-import type {
-  EtapaFunil,
-  Oportunidade,
-  ParametrosPaginacao,
-  RespostaPaginada,
-} from '@/types';
+import type { Oportunidade, ParametrosPaginacao, RespostaPaginada } from '@/types';
 import { desembrulhar, http } from './http';
-
 export interface FiltrosOportunidade extends ParametrosPaginacao {
   etapaId?: string;
   responsavelId?: string;
@@ -17,12 +11,6 @@ export interface FiltrosOportunidade extends ParametrosPaginacao {
   escopo?: 'pre' | 'pos' | 'todos';
   finalizadosDias?: number;
 }
-
-export interface ColunaPipeline {
-  etapa: EtapaFunil;
-  oportunidades: Oportunidade[];
-}
-
 export type CardKanbanNegocio = {
   tipo: 'NEGOCIO';
   id: string;
@@ -30,15 +18,19 @@ export type CardKanbanNegocio = {
   titulo: string;
   clienteNome: string | null;
   parceiroNome: string | null;
+  parceiro2Nome?: string | null;
   valorOrcamentoAberto: number | null;
   quantidadeOrcamentos: number;
-  responsavel: { id: string; nome: string; email: string } | null;
+  responsavel: {
+    id: string;
+    nome: string;
+    email: string;
+  } | null;
   prioridade: string;
   diasParado: number;
   etapaId: string;
   motivoPerda: string | null;
 };
-
 export type CardKanbanPedido = {
   tipo: 'PEDIDO';
   id: string;
@@ -48,38 +40,52 @@ export type CardKanbanPedido = {
   negocioTitulo: string | null;
   clienteNome: string | null;
   valor: number;
-  pendenciasChecklist: Array<{ tipo: string; rotulo: string }>;
+  /** Confirmação manual de pagamento no pedido. */
+  clientePagou?: boolean;
+  /** @deprecated sempre vazio — kanban não lista mais checklist. */
+  pendenciasChecklist: Array<{
+    tipo: string;
+    rotulo: string;
+  }>;
   dataEntrega: string | null;
   entregaAtividadeId?: string | null;
   periodoEntrega?: string | null;
-  responsavel: { id: string; nome: string; email: string } | null;
+  /** Há entrega pendente na Agenda — não mostrar CTA de agendar. */
+  entregaAgendada?: boolean;
+  /** Última conclusão foi parcial e ainda não há nova na Agenda. */
+  entregaParcial?: boolean;
+  responsavel: {
+    id: string;
+    nome: string;
+    email: string;
+  } | null;
   faseKanban: string | null;
   status: string;
 };
-
-export type ColunaKanbanEcolume = {
+export type ColunaKanbanComercial = {
   chave: string;
   nome: string;
   tipo: 'NEGOCIO' | 'PEDIDO';
   cards: Array<CardKanbanNegocio | CardKanbanPedido>;
 };
-
-export type PipelineEcolume = {
-  modo: 'ecolume';
-  preVenda: ColunaKanbanEcolume[];
-  posVenda: ColunaKanbanEcolume[];
+export type PipelineComercial = {
+  modo: 'comercial';
+  preVenda: ColunaKanbanComercial[];
+  posVenda: ColunaKanbanComercial[];
   totalOrcamentosAbertos: number;
-  motivosPerda: Array<{ codigo: string; rotulo: string; exigeDescricao: boolean }>;
+  motivosPerda: Array<{
+    codigo: string;
+    rotulo: string;
+    exigeDescricao: boolean;
+  }>;
   finalizadosDias: number;
   etapasPre?: Record<string, string>;
 };
-
 export type ResultadoBuscaKanban = {
   tipo: 'NEGOCIO' | 'ORCAMENTO' | 'PEDIDO' | null;
   oportunidadeId: string | null;
   destaque: Record<string, string> | null;
 };
-
 export const servicoOportunidades = {
   listar(filtros: FiltrosOportunidade = {}): Promise<RespostaPaginada<Oportunidade>> {
     return http.get<RespostaPaginada<Oportunidade>>('/oportunidades', { ...filtros });
@@ -117,10 +123,8 @@ export const servicoOportunidades = {
   },
   async pipeline(
     filtros: Omit<FiltrosOportunidade, 'pagina' | 'porPagina'> = {},
-  ): Promise<ColunaPipeline[] | PipelineEcolume> {
-    return desembrulhar<ColunaPipeline[] | PipelineEcolume>(
-      await http.get('/oportunidades/kanban', { ...filtros }),
-    );
+  ): Promise<PipelineComercial> {
+    return desembrulhar<PipelineComercial>(await http.get('/oportunidades/kanban', { ...filtros }));
   },
   async buscarKanban(q: string): Promise<ResultadoBuscaKanban> {
     return desembrulhar<ResultadoBuscaKanban>(

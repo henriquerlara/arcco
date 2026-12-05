@@ -29,7 +29,9 @@ describe('classificarIntencaoRegras', () => {
   });
 
   it('detecta financeiro e sac', () => {
-    expect(classificarIntencaoRegras('preciso do boleto').intencao).toBe(IntencaoChatbot.FINANCEIRO);
+    expect(classificarIntencaoRegras('preciso do boleto').intencao).toBe(
+      IntencaoChatbot.FINANCEIRO,
+    );
     expect(classificarIntencaoRegras('setor de sac').intencao).toBe(IntencaoChatbot.SAC);
   });
 
@@ -43,7 +45,7 @@ describe('classificarIntencaoRegras', () => {
   });
 });
 
-describe('intencaoPorOpcaoMenu - Ecolume v8', () => {
+describe('intencaoPorOpcaoMenu - comercial', () => {
   it('mapeia 1-5 para as secoes do PDF', () => {
     expect(intencaoPorOpcaoMenu('1')).toBe(IntencaoChatbot.VENDAS);
     expect(intencaoPorOpcaoMenu('2')).toBe(IntencaoChatbot.FINANCEIRO);

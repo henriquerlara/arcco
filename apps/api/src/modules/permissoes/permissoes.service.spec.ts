@@ -1,29 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { PerfilUsuario, PermissaoComercial, PersonalizacaoComercial, publicarResposta, resolverPermissoes } from '@arcco/contratos';
+import {
+  PerfilUsuario,
+  PermissaoComercial,
+  publicarResposta,
+  resolverPermissoes,
+} from '@arcco/contratos';
 import { AppError } from '../../common/erros/erros';
 import type { PlatformPrismaService } from '../../database/platform-prisma.service';
 import { PermissoesService } from './permissoes.service';
-
 const auditoriaNula = {
   registrarPermissao: async () => undefined,
 } as unknown as import('../auditoria/auditoria.service').AuditoriaService;
-
 function criarPermissoes(api: PlatformPrismaService) {
   return new PermissoesService(api, auditoriaNula);
 }
-
 interface UsuarioFake {
   id: string;
   empresaId: string;
   perfil: string;
 }
-
 interface ConcessaoFake {
   empresaId: string;
   usuarioId: string;
   chave: string;
 }
-
 function plataforma(opcoes: {
   empresas: Record<string, unknown>;
   usuarios: UsuarioFake[];
@@ -33,18 +33,38 @@ function plataforma(opcoes: {
   const consultas: unknown[] = [];
   const api = {
     empresa: {
-      findUnique: async ({ where }: { where: { id: string } }) => {
+      findUnique: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => {
         const configuracoes = opcoes.empresas[where.id];
         return configuracoes === undefined ? null : { configuracoes };
       },
     },
     usuario: {
-      findFirst: async ({ where }: { where: { id: string; empresaId: string } }) =>
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+          empresaId: string;
+        };
+      }) =>
         opcoes.usuarios.find((u) => u.id === where.id && u.empresaId === where.empresaId) ?? null,
     },
     $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(api),
     concessaoPermissao: {
-      findMany: async ({ where }: { where: { empresaId: string; usuarioId: string } }) => {
+      findMany: async ({
+        where,
+      }: {
+        where: {
+          empresaId: string;
+          usuarioId: string;
+        };
+      }) => {
         consultas.push(where);
         return concessoes
           .filter((c) => c.empresaId === where.empresaId && c.usuarioId === where.usuarioId)
@@ -54,7 +74,16 @@ function plataforma(opcoes: {
         concessoes.push(data);
         return data;
       },
-      deleteMany: async ({ where }: { where: { usuarioId: string; chave: { in: string[] } } }) => {
+      deleteMany: async ({
+        where,
+      }: {
+        where: {
+          usuarioId: string;
+          chave: {
+            in: string[];
+          };
+        };
+      }) => {
         const remover = new Set(where.chave.in);
         for (let i = concessoes.length - 1; i >= 0; i -= 1) {
           if (concessoes[i].usuarioId === where.usuarioId && remover.has(concessoes[i].chave)) {
@@ -66,7 +95,6 @@ function plataforma(opcoes: {
   };
   return { api: api as unknown as PlatformPrismaService, consultas, concessoes };
 }
-
 const produto = {
   id: 'p1',
   nome: 'Spot',
@@ -78,7 +106,6 @@ const produto = {
   margem: 30,
   lucroEstimado: 12,
 };
-
 const metricas = {
   oportunidades: {
     abertas: 2,
@@ -93,36 +120,38 @@ const metricas = {
   comissao: 164.26,
   pagamentos: [{ valorPago: 100 }],
 };
-
 describe('permissões financeiras', () => {
-  it('proprietário da empresa com flag recebe os campos autorizados', async () => {
+  it('proprietário recebe os campos autorizados pelo teto de módulos', async () => {
     const { api } = plataforma({
-      empresas: { a: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME } },
+      empresas: { a: {} },
       usuarios: [{ id: 'dono', empresaId: 'a', perfil: PerfilUsuario.PROPRIETARIO }],
     });
     const servico = criarPermissoes(api);
     const ator = { id: 'dono', empresaId: 'a', perfil: PerfilUsuario.PROPRIETARIO };
-
     const publicado = await servico.filtrar(ator, produto);
     expect(publicado).toMatchObject({ precoVenda: 89.9, custoMedio: 40, margem: 30 });
     expect(await servico.chavesDaSessao(ator)).toContain(PermissaoComercial.VER_CUSTOS);
   });
-
-  it('usuário sem concessão não recebe custo, faturamento, pagamento nem comissão', async () => {
+  it('usuário com concessões restritas não recebe custo, faturamento, pagamento nem comissão', async () => {
     const { api } = plataforma({
-      empresas: { a: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME } },
+      empresas: { a: {} },
       usuarios: [{ id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR }],
+      concessoes: [{ empresaId: 'a', usuarioId: 'vend', chave: PermissaoComercial.ABA_NEGOCIOS }],
     });
     const servico = criarPermissoes(api);
     const ator = { id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR };
-
     const item = await servico.filtrar(ator, {
       ...produto,
       precoUnitario: 89.9,
       totalLinha: 89.9,
     });
-    expect(item).toEqual({ id: 'p1', nome: 'Spot', precoVenda: 89.9, precoUnitario: 89.9, totalLinha: 89.9 });
-
+    expect(item).toEqual({
+      id: 'p1',
+      nome: 'Spot',
+      precoVenda: 89.9,
+      precoUnitario: 89.9,
+      totalLinha: 89.9,
+    });
     const painel = await servico.filtrar(ator, metricas);
     expect(painel.oportunidades).toEqual({ abertas: 2, ganhasNoPeriodo: 1, taxaConversao: 1 });
     expect(painel.funil).toEqual([{ etapaId: 'e1', nome: 'Aberto', quantidade: 2 }]);
@@ -130,36 +159,38 @@ describe('permissões financeiras', () => {
     expect(painel).not.toHaveProperty('comissao');
     expect(painel).not.toHaveProperty('pagamentos');
   });
-
   it('consulta e corpo com campo restrito são recusados no acesso direto', async () => {
     const { api } = plataforma({
-      empresas: { a: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME } },
+      empresas: { a: {} },
       usuarios: [{ id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR }],
+      concessoes: [{ empresaId: 'a', usuarioId: 'vend', chave: PermissaoComercial.ABA_NEGOCIOS }],
     });
     const servico = criarPermissoes(api);
     const ator = { id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR };
-
-    await expect(servico.afirmarEntrada(ator, { custoMedio: 10 }, {})).rejects.toBeInstanceOf(AppError);
+    await expect(servico.afirmarEntrada(ator, { custoMedio: 10 }, {})).rejects.toBeInstanceOf(
+      AppError,
+    );
     await expect(servico.afirmarEntrada(ator, {}, { orderBy: 'margem' })).rejects.toMatchObject({
       codigo: 'SEM_PERMISSAO',
     });
     await expect(servico.afirmarEntrada(ator, { precoVenda: 90 }, {})).resolves.toBeUndefined();
   });
-
   it('a mesma chave concedida numa empresa não aparece na sessão da outra', async () => {
     const { api, consultas } = plataforma({
       empresas: {
-        a: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME },
-        b: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME },
+        a: {},
+        b: {},
       },
       usuarios: [
         { id: 'vend-a', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR },
         { id: 'vend-b', empresaId: 'b', perfil: PerfilUsuario.VENDEDOR },
       ],
-      concessoes: [{ empresaId: 'a', usuarioId: 'vend-a', chave: PermissaoComercial.VER_CUSTOS }],
+      concessoes: [
+        { empresaId: 'a', usuarioId: 'vend-a', chave: PermissaoComercial.VER_CUSTOS },
+        { empresaId: 'b', usuarioId: 'vend-b', chave: PermissaoComercial.ABA_NEGOCIOS },
+      ],
     });
     const servico = criarPermissoes(api);
-
     const daA = await servico.filtrar(
       { id: 'vend-a', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR },
       produto,
@@ -168,7 +199,6 @@ describe('permissões financeiras', () => {
       { id: 'vend-b', empresaId: 'b', perfil: PerfilUsuario.VENDEDOR },
       produto,
     );
-
     expect(daA.custoMedio).toBe(40);
     expect(daB).not.toHaveProperty('custoMedio');
     expect(consultas).toEqual([
@@ -176,24 +206,26 @@ describe('permissões financeiras', () => {
       { empresaId: 'b', usuarioId: 'vend-b' },
     ]);
   });
-
-  it('empresa sem a flag mantém custo e ticket mesmo para vendedor sem concessão', async () => {
+  it('vendedor sem concessões explícitas mantém acesso dentro do teto da empresa', async () => {
     const { api } = plataforma({
       empresas: { a: { onboardingConcluido: true } },
       usuarios: [{ id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR }],
     });
     const servico = criarPermissoes(api);
     const ator = { id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR };
-
-    expect(await servico.filtrar(ator, produto)).toMatchObject({ custoMedio: 40, precoVenda: 89.9 });
+    expect(await servico.filtrar(ator, produto)).toMatchObject({
+      custoMedio: 40,
+      precoVenda: 89.9,
+    });
     expect(await servico.filtrar(ator, metricas)).toMatchObject({
       oportunidades: { ticketMedioGanho: 200, valorPipeline: 500 },
       funil: [{ valor: 500 }],
     });
-    expect(await servico.chavesDaSessao(ator)).toBeNull();
-    await expect(servico.afirmarEntrada(ator, { custoMedio: 1 }, { orderBy: 'margem' })).resolves.toBeUndefined();
+    expect(await servico.chavesDaSessao(ator)).toContain(PermissaoComercial.VER_CUSTOS);
+    await expect(
+      servico.afirmarEntrada(ator, { custoMedio: 1 }, { orderBy: 'margem' }),
+    ).resolves.toBeUndefined();
   });
-
   it('não concede permissão de usuário de outra empresa', async () => {
     const { api } = plataforma({
       empresas: { a: {}, b: {} },
@@ -204,38 +236,33 @@ describe('permissões financeiras', () => {
       servico.conceder('b', 'vend-a', [PermissaoComercial.VER_CUSTOS]),
     ).rejects.toMatchObject({ codigo: 'USUARIO_NAO_ENCONTRADO' });
   });
-
-  it('ausência de concessão na empresa com flag não libera o dado', async () => {
+  it('ausência de concessão mantém acesso legado dentro do teto', async () => {
     const { api } = plataforma({
-      empresas: { a: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME } },
+      empresas: { a: {} },
       usuarios: [{ id: 'gestor', empresaId: 'a', perfil: PerfilUsuario.GESTOR }],
     });
     const servico = criarPermissoes(api);
     const ator = { id: 'gestor', empresaId: 'a', perfil: PerfilUsuario.GESTOR };
-
-    expect(await servico.chavesDaSessao(ator)).toEqual([]);
-    expect(await servico.filtrar(ator, produto)).not.toHaveProperty('custoMedio');
+    expect(await servico.chavesDaSessao(ator)).toContain(PermissaoComercial.VER_CUSTOS);
+    expect(await servico.chavesDaSessao(ator)).not.toContain(PermissaoComercial.EMITIR_NF);
+    expect(await servico.filtrar(ator, produto)).toHaveProperty('custoMedio');
   });
-
   it('com a chave gravada, o custo volta e o faturamento continua oculto', async () => {
     const base = plataforma({
-      empresas: { a: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME } },
+      empresas: { a: {} },
       usuarios: [{ id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR }],
     });
     const servico = criarPermissoes(base.api);
     await servico.conceder('a', 'vend', [PermissaoComercial.VER_CUSTOS]);
     const ator = { id: 'vend', empresaId: 'a', perfil: PerfilUsuario.VENDEDOR };
-
     const publicado = await servico.filtrar(ator, { ...produto, ticketMedioGanho: 10 });
     expect(publicado.custoMedio).toBe(40);
     expect(publicado).not.toHaveProperty('ticketMedioGanho');
   });
-
   it('não reescreve binário nem preço comercial dentro de lista aninhada', () => {
     const ctx = resolverPermissoes({
-      configuracoes: { personalizacaoComercial: PersonalizacaoComercial.ECOLUME },
       perfil: PerfilUsuario.ATENDENTE,
-      concedidas: [],
+      concedidas: [PermissaoComercial.ABA_NEGOCIOS],
     });
     const bytes = new Uint8Array([1, 2, 3]);
     expect(publicarResposta(ctx, bytes)).toBe(bytes);

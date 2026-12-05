@@ -1,13 +1,12 @@
 import type {
   ConfiguracoesEmpresa,
-  PersonalizacaoComercial,
+  ModulosEmpresa,
   DirecaoMensagem,
   EntidadeCampoPersonalizado,
   ModoAtendimento,
   PerfilUsuario,
   PrioridadeOportunidade,
   ProvedorWhatsApp,
-  RamoProduto,
   SegmentoEmpresa,
   StatusConexaoWhatsApp,
   StatusConversa,
@@ -24,9 +23,7 @@ import type {
   IntencaoChatbot,
   EnderecoFiscal,
 } from '@arcco/contratos';
-
 export type { StatusOrcamento, StatusNotaFiscal, TipoMovimentacaoEstoque };
-
 export interface Usuario {
   id: string;
   nome: string;
@@ -40,15 +37,14 @@ export interface Usuario {
   precisaTrocarSenha?: boolean;
   ultimoAcessoEm?: string | null;
   criadoEm?: string;
-  /** ECOL-26b: null = administrador (acesso total). */
+  /** null = administrador (acesso total). */
   permissoesConcedidas?: string[] | null;
 }
-
 export interface Empresa {
+  modulos?: ModulosEmpresa;
   id: string;
   nome: string;
   nomeFantasia?: string | null;
-  ramo?: RamoProduto;
   segmento: SegmentoEmpresa;
   telefone?: string | null;
   cidade?: string | null;
@@ -58,11 +54,8 @@ export interface Empresa {
   inscricaoEstadual?: string | null;
   enderecoFiscal?: EnderecoFiscal | null;
   onboardingConcluido?: boolean;
-  /** Definido pelo backend a partir do JSON da empresa. Ausente equivale a PADRAO. */
-  personalizacaoComercial?: PersonalizacaoComercial;
   configuracoes?: ConfiguracoesEmpresa;
 }
-
 export interface Produto {
   id: string;
   sku?: string | null;
@@ -79,7 +72,7 @@ export interface Produto {
   zerado?: boolean;
   codigoFornecedor?: string | null;
   fornecedorId?: string | null;
-  /** ECOLUME (quando a flag estÃ¡ ativa) */
+  /** Dados fiscais do contato */
   descricaoComercial?: string | null;
   nomeFiscal?: string | null;
   codigoInterno?: string | null;
@@ -88,9 +81,12 @@ export interface Produto {
   custoMedio?: number | null;
   ultimoPreco?: number | null;
   precoSugerido?: number | null;
-  fornecedor?: { id: string; nome: string; aliquotaSt?: number | null } | null;
+  fornecedor?: {
+    id: string;
+    nome: string;
+    aliquotaSt?: number | null;
+  } | null;
 }
-
 export interface Fornecedor {
   id: string;
   nome: string;
@@ -104,7 +100,6 @@ export interface Fornecedor {
   observacoes?: string | null;
   ativo: boolean;
 }
-
 export interface MovimentacaoEstoque {
   id: string;
   produtoId: string;
@@ -118,19 +113,17 @@ export interface MovimentacaoEstoque {
   usuarioId?: string | null;
   criadoEm: string;
 }
-
 export interface ResumoEstoque {
   totalComControle: number;
   criticos: number;
   zerados: number;
-  /** ECOLUME */
+  /** COMERCIAL */
   produtosCadastrados?: number;
   abaixoMinimo?: number;
   aComprar?: number;
   sobEncomenda?: number;
 }
-
-export interface ProdutoEstoqueEcolume extends Produto {
+export interface ProdutoEstoqueComercial extends Produto {
   descricaoComercial?: string | null;
   nomeFiscal?: string | null;
   codigoInterno?: string | null;
@@ -148,7 +141,6 @@ export interface ProdutoEstoqueEcolume extends Produto {
   ipi?: number | null;
   margem?: number | null;
 }
-
 export interface GrupoListaCompra {
   fornecedorId: string | null;
   fornecedorNome: string;
@@ -164,7 +156,6 @@ export interface GrupoListaCompra {
     quantidadeFaltante: number;
   }>;
 }
-
 export interface MovimentacaoEstoqueGlobal extends MovimentacaoEstoque {
   produto?: {
     id: string;
@@ -174,13 +165,12 @@ export interface MovimentacaoEstoqueGlobal extends MovimentacaoEstoque {
     unidade: string;
   };
 }
-
 export interface NotaFiscal {
   id: string;
   empresaId: string;
   orcamentoId: string;
   oportunidadeId: string;
-  /** ECOL-24 */
+  /** */
   pedidoId?: string | null;
   status: StatusNotaFiscal;
   chaveAcesso?: string | null;
@@ -188,8 +178,10 @@ export interface NotaFiscal {
   serie?: string | null;
   protocolo?: string | null;
   mensagemErro?: string | null;
-  respostaFocus?: { _mock?: boolean } | null;
-  /** ECOL-28b — CC-e / e-mail (só nas rotas que incluem eventos). */
+  respostaFocus?: {
+    _mock?: boolean;
+  } | null;
+  /** CC-e / e-mail (só nas rotas que incluem eventos). */
   eventos?: Array<{
     id: string;
     tipo: string;
@@ -208,10 +200,8 @@ export interface NotaFiscal {
   criadoEm: string;
   atualizadoEm?: string;
 }
-
 export type BaseCustoItemOrcamento = 'ULTIMO_PRECO' | 'CUSTO_MEDIO' | 'INFORMADO';
 export type TipoDescontoOrcamento = 'VALOR' | 'PERCENTUAL';
-
 export interface ItemOrcamento {
   id: string;
   produtoId?: string | null;
@@ -223,7 +213,7 @@ export interface ItemOrcamento {
   totalLinha: number;
   ordem?: number;
   produto?: Produto | null;
-  /** ECOL-13 */
+  /** */
   codigoInterno?: string | null;
   baseCusto?: BaseCustoItemOrcamento | null;
   custoBase?: number | null;
@@ -233,14 +223,12 @@ export interface ItemOrcamento {
   precoManual?: boolean;
   margemEfetiva?: number | null;
 }
-
 export interface AvisoEstoque {
   produtoId: string;
   nome: string;
   solicitado: number;
   disponivel: number;
 }
-
 export interface Orcamento {
   id: string;
   oportunidadeId: string;
@@ -259,40 +247,34 @@ export interface Orcamento {
   enviadoEm?: string | null;
   aceitoEm?: string | null;
   convertidoEm?: string | null;
-  /** ECOL-12 */
+  /** */
   orcamentoOrigemId?: string | null;
-  orcamentoOrigem?: { id: string; numero: string } | null;
+  orcamentoOrigem?: {
+    id: string;
+    numero: string;
+  } | null;
   itens: ItemOrcamento[];
   avisosEstoque?: AvisoEstoque[];
   criadoEm: string;
 }
-
 export interface Sessao {
   usuario: Usuario;
   empresa: Empresa;
-  /** Lista resolvida no servidor. null significa empresa sem a personalizaÃ§Ã£o Ecolume. */
+  /** Lista resolvida no servidor. null significa empresa sem a personalizaÃ§Ã£o Comercial. */
   permissoesComerciais?: string[] | null;
 }
-
 export type NaturezaPessoa = 'PF' | 'PJ';
-
-export type TipoParceiro =
-  | 'ARQUITETO_DESIGNER'
-  | 'INSTALADOR_ELETRICISTA'
-  | 'CONSTRUTORA';
-
+export type TipoParceiro = 'ARQUITETO_DESIGNER' | 'INSTALADOR_ELETRICISTA' | 'CONSTRUTORA';
 export interface TelefoneExtraContato {
   numero: string;
   normalizado?: string | null;
 }
-
 export interface PessoaEmpresaContato {
   nome: string;
   cargo?: string | null;
   telefone?: string | null;
   email?: string | null;
 }
-
 export interface Contato {
   id: string;
   nome: string;
@@ -306,7 +288,7 @@ export interface Contato {
   responsavelId?: string | null;
   responsavel?: Usuario | null;
   dadosPersonalizados?: Record<string, unknown>;
-  /** ECOLUME */
+  /** COMERCIAL */
   natureza?: NaturezaPessoa | null;
   nomeFantasia?: string | null;
   inscricaoEstadual?: string | null;
@@ -344,12 +326,12 @@ export interface Contato {
     papel: string;
     obra: Obra;
   }>;
-  /** ECOL-09b — ficha do cliente (ECOLUME). Campos financeiros podem vir ausentes sem permissão. */
+  /** Ficha do cliente. Campos financeiros podem vir ausentes sem permissão. */
   fichaCliente?: FichaCliente;
-  /** ECOL-10b — parceiro (ECOLUME + VER_COMISSOES). */
+  /** parceiro (COMERCIAL + VER_COMISSOES). */
   extratoComissoes?: ExtratoComissaoLinha[];
   negociosAbertos?: NegocioAbertoParceiro[];
-  /** ECOL-10b — métricas na listagem de parceiros. */
+  /** métricas na listagem de parceiros. */
   vendasIndicadas?: number;
   quantidadePedidos?: number;
   valorVendido?: number;
@@ -358,18 +340,19 @@ export interface Contato {
   criadoEm?: string;
   atualizadoEm?: string;
 }
-
 export interface FichaCliente {
   resumo: {
     totalComprado?: number;
     quantidadePedidos?: number;
     ultimaCompraEm?: string | null;
-    parceiroOrigem: { id: string; nome: string } | null;
+    parceiroOrigem: {
+      id: string;
+      nome: string;
+    } | null;
   };
   historico: FichaNegocio[];
   anexos: FichaAnexo[];
 }
-
 export interface FichaNegocio {
   id: string;
   codigo: string;
@@ -377,8 +360,15 @@ export interface FichaNegocio {
   criadoEm: string;
   atualizadoEm: string;
   valorEstimado: number | null;
-  etapa: { nome: string; chaveSistema: string | null };
-  parceiro: { id: string; nome: string; ehParceiro: boolean } | null;
+  etapa: {
+    nome: string;
+    chaveSistema: string | null;
+  };
+  parceiro: {
+    id: string;
+    nome: string;
+    ehParceiro: boolean;
+  } | null;
   orcamentos: Array<{
     id: string;
     numero: string;
@@ -393,10 +383,13 @@ export interface FichaNegocio {
     total: number;
     criadoEm: string;
     finalizadoEm: string | null;
-    checklist: Array<{ tipo: string; concluido: boolean; aplicavel: boolean }>;
+    checklist: Array<{
+      tipo: string;
+      concluido: boolean;
+      aplicavel: boolean;
+    }>;
   }>;
 }
-
 export interface FichaAnexo {
   id: string;
   nome: string;
@@ -405,7 +398,6 @@ export interface FichaAnexo {
   negocioCodigo: string | null;
   negocioTitulo: string | null;
 }
-
 export interface ExtratoComissaoLinha {
   pedidoId: string;
   pedidoNumero: string;
@@ -416,7 +408,6 @@ export interface ExtratoComissaoLinha {
   valorComissao: number;
   status: 'A_PAGAR' | 'PAGA' | 'CANCELADA';
 }
-
 export interface NegocioAbertoParceiro {
   id: string;
   codigo: string;
@@ -425,7 +416,6 @@ export interface NegocioAbertoParceiro {
   etapa: string;
   criadoEm: string;
 }
-
 export interface ComissaoParceiroLinha {
   id: string;
   pedidoId: string;
@@ -443,7 +433,6 @@ export interface ComissaoParceiroLinha {
   status: 'A_PAGAR' | 'PAGA' | 'CANCELADA';
   pagoEm: string | null;
 }
-
 export interface Obra {
   id: string;
   nome: string;
@@ -462,13 +451,11 @@ export interface Obra {
   totalOportunidades?: number;
   criadoEm?: string;
 }
-
 export interface ContatoVinculadoObra {
   id: string;
   papel: string;
   contato: Contato;
 }
-
 export interface Categoria {
   id: string;
   nome: string;
@@ -476,7 +463,6 @@ export interface Categoria {
   ordem: number;
   ativo: boolean;
 }
-
 export interface EtapaFunil {
   id: string;
   nome: string;
@@ -487,9 +473,7 @@ export interface EtapaFunil {
   totalOportunidades?: number;
   valorTotal?: number;
 }
-
 export type OrigemNegocio = 'CLIENTE_DIRETO' | 'VIA_PARCEIRO';
-
 export interface AnexoOportunidade {
   id: string;
   nome: string;
@@ -497,9 +481,11 @@ export interface AnexoOportunidade {
   tamanho: number;
   criadoEm: string;
   enviadoPorId?: string | null;
-  autor?: { id: string; nome: string } | null;
+  autor?: {
+    id: string;
+    nome: string;
+  } | null;
 }
-
 export interface Oportunidade {
   id: string;
   codigo: string;
@@ -524,11 +510,14 @@ export interface Oportunidade {
   codigoOrcamento?: string | null;
   motivoPerda?: string | null;
   dadosPersonalizados?: Record<string, unknown>;
-  /** ECOL-11 */
+  /** */
   origemNegocio?: OrigemNegocio | null;
   parceiroId?: string | null;
   parceiro?: Contato | null;
   rtNegocio?: number | null;
+  parceiro2Id?: string | null;
+  parceiro2?: Contato | null;
+  rtNegocio2?: number | null;
   obraCep?: string | null;
   obraLogradouro?: string | null;
   obraNumero?: string | null;
@@ -544,7 +533,6 @@ export interface Oportunidade {
   criadoEm?: string;
   atualizadoEm?: string;
 }
-
 export interface EventoOportunidade {
   id: string;
   tipo: string;
@@ -555,13 +543,7 @@ export interface EventoOportunidade {
   usuarioId?: string | null;
   criadoEm: string;
 }
-
-export type OrigemHistoricoEtapa =
-  | 'CRIACAO'
-  | 'MANUAL'
-  | 'CHATBOT'
-  | 'ORCAMENTO_WHATSAPP';
-
+export type OrigemHistoricoEtapa = 'CRIACAO' | 'MANUAL' | 'CHATBOT' | 'ORCAMENTO_WHATSAPP';
 export interface HistoricoEtapaOportunidade {
   id: string;
   etapaId: string;
@@ -572,7 +554,6 @@ export interface HistoricoEtapaOportunidade {
   usuarioId?: string | null;
   criadoEm: string;
 }
-
 export interface Atividade {
   id: string;
   tipo: TipoAtividade;
@@ -592,7 +573,12 @@ export interface Atividade {
   obraId?: string | null;
   obra?: Obra | null;
   pedidoId?: string | null;
-  pedido?: { id: string; numero: string; status: string; oportunidadeId: string } | null;
+  pedido?: {
+    id: string;
+    numero: string;
+    status: string;
+    oportunidadeId: string;
+  } | null;
   diaInteiro?: boolean;
   periodoDia?: string | null;
   local?: string | null;
@@ -615,7 +601,6 @@ export interface Atividade {
   }>;
   criadoEm?: string;
 }
-
 export interface CampoPersonalizado {
   id: string;
   entidade: EntidadeCampoPersonalizado;
@@ -627,12 +612,7 @@ export interface CampoPersonalizado {
   opcoes?: string[] | null;
   ordem: number;
   ativo: boolean;
-  usarNoChatbot: boolean;
-  textoPergunta?: string | null;
-  mostrarNoResumo: boolean;
-  permitirFiltro: boolean;
 }
-
 export interface Conversa {
   id: string;
   contatoId?: string | null;
@@ -650,7 +630,10 @@ export interface Conversa {
   intencao?: IntencaoChatbot | null;
   oportunidadeId?: string | null;
   oportunidade?: Oportunidade | null;
-  estadoBot?: { resumo?: string; dadosColetados?: Record<string, unknown> } | null;
+  estadoBot?: {
+    resumo?: string;
+    dadosColetados?: Record<string, unknown>;
+  } | null;
   ultimaMensagemPreview?: string | null;
   conexao?: {
     id: string;
@@ -661,7 +644,6 @@ export interface Conversa {
   } | null;
   criadoEm?: string;
 }
-
 export interface Mensagem {
   id: string;
   conversaId: string;
@@ -677,7 +659,6 @@ export interface Mensagem {
   deBot?: boolean;
   criadoEm: string;
 }
-
 export interface ContextoComercial {
   contato?: Contato | null;
   obra?: Obra | null;
@@ -686,55 +667,64 @@ export interface ContextoComercial {
   pontosChave?: string[];
   dadosColetados?: Record<string, unknown>;
 }
-
-export interface MetricasFunilPonto {
-  etapaId: string;
-  nome: string;
-  tipo: TipoEtapaFunil;
-  quantidade: number;
-  valor: number;
-}
-
 export interface MetricasDashboard {
-  periodo: { de: string; ate: string };
-  oportunidades: {
-    abertas: number;
-    valorPipeline: number;
-    novasNoPeriodo: number;
-    ganhasNoPeriodo: number;
-    valorGanhoNoPeriodo: number;
-    perdidasNoPeriodo: number;
-    taxaConversao: number;
-    ticketMedioGanho?: number;
-    paradas?: number;
+  modo: 'comercial';
+  periodo: { chave: string; de: string; ate: string; deAnterior: string; ateAnterior: string };
+  indicadores?: {
+    faturamento: number;
+    faturamentoAnterior: number;
+    variacaoFaturamentoPercentual: number | null;
+    vendasConcluidas: number;
+    taxaConversaoNegocio: number;
+    negociosCriados: number;
+    negociosComPedido: number;
+    orcamentosAbertos: { quantidade: number; valor: number };
+    ticketMedio: number;
   };
-  contatos: { novosNoPeriodo: number };
-  atividades: { pendentes: number; atrasadas: number };
-  conversas: { aguardandoHumano: number; emAtendimento: number; botAtendendo: number };
-  estoque?: { comControle: number; criticos: number; zerados: number };
-  funil: MetricasFunilPonto[];
+  funil: Array<{
+    chave: string;
+    nome: string;
+    tipoCard: 'NEGOCIO' | 'PEDIDO';
+    tipo: TipoEtapaFunil;
+    quantidade: number;
+    valor: number;
+    link: string;
+  }>;
+  alertas: AlertaDashboard[];
+  parceiros?: Array<{
+    parceiroId: string;
+    nome: string;
+    tipoParceiro: string | null;
+    quantidadePedidos: number;
+    valorVendido: number;
+    comissaoGerada?: number;
+  }>;
+  diasAlerta: { orcamento: number; checklist: number };
 }
-
 export interface PontoFunil {
   etapa: string;
   total: number;
   valor?: number;
   tipo?: TipoEtapaFunil;
-  /** ECOL-23 â€” NEGOCIO (prÃ©) ou PEDIDO (pÃ³s). */
+  /** â€” NEGOCIO (prÃ©) ou PEDIDO (pÃ³s). */
   tipoCard?: 'NEGOCIO' | 'PEDIDO';
   chave?: string;
   link?: string;
 }
-
 export interface AlertaDashboard {
   id: string;
-  tipo: 'atividade_atrasada' | 'conversa_aguardando' | 'oportunidade_parada' | 'estoque_critico' | 'info';
+  tipo:
+    | 'atividade_atrasada'
+    | 'itens_a_comprar'
+    | 'estoque_minimo'
+    | 'orcamento_parado'
+    | 'checklist_pendente'
+    | 'entregas_proximas';
+  quantidade: number;
   titulo: string;
-  descricao: string;
   link?: string | null;
   gravidade: 'info' | 'alerta' | 'erro';
 }
-
 export interface StatusWhatsApp {
   provedor: string;
   status: StatusConexaoWhatsApp;
@@ -742,7 +732,6 @@ export interface StatusWhatsApp {
   qrCode?: string | null;
   atualizadoEm?: string | null;
 }
-
 export interface ConexaoWhatsApp {
   id: string;
   empresaId?: string;

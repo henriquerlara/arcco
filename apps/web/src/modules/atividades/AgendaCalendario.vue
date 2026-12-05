@@ -1,27 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import {
-  chaveDataLocal,
-  diasDaSemana,
-  diasGradeMes,
-  rotuloHorarioAgenda,
-} from '@arcco/contratos';
+import { chaveDataLocal, diasDaSemana, diasGradeMes, rotuloHorarioAgenda } from '@arcco/contratos';
 import type { Atividade } from '@/types';
 import { corTipoAtividade } from '@/composables/agenda-cores';
 import { cn } from '@/composables/cn';
-
 const props = defineProps<{
   modo: 'semana' | 'mes';
   ancora: Date;
   atividades: Atividade[];
 }>();
-
 const emit = defineEmits<{
   selecionar: [ativ: Atividade];
 }>();
-
 const hojeChave = chaveDataLocal(new Date());
-
 const porDia = computed(() => {
   const mapa = new Map<string, Atividade[]>();
   for (const a of props.atividades) {
@@ -40,17 +31,13 @@ const porDia = computed(() => {
   }
   return mapa;
 });
-
 const diasSemana = computed(() => diasDaSemana(props.ancora));
 const gradeMes = computed(() => diasGradeMes(props.ancora));
 const mesAncora = computed(() => props.ancora.getMonth());
-
 const NOMES = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
-
 function eventosDoDia(d: Date) {
   return porDia.value.get(chaveDataLocal(d)) ?? [];
 }
-
 function rotulo(a: Atividade) {
   return rotuloHorarioAgenda({
     vencimento: a.vencimento,
@@ -74,7 +61,9 @@ function rotulo(a: Atividade) {
             :class="
               cn(
                 'border-b border-borda px-2 py-1.5 text-center text-xs font-semibold',
-                chaveDataLocal(dia) === hojeChave ? 'bg-marfim text-dourado-hover' : 'text-texto-secundario',
+                chaveDataLocal(dia) === hojeChave
+                  ? 'bg-marfim text-dourado-hover'
+                  : 'text-texto-secundario',
               )
             "
           >
@@ -88,7 +77,7 @@ function rotulo(a: Atividade) {
                 class="w-full rounded px-1.5 py-1 text-left text-[11px] leading-snug text-branco hover:opacity-90"
                 :style="{ backgroundColor: corTipoAtividade(ativ.tipo) }"
                 :class="ativ.concluida ? 'opacity-55 line-through' : ''"
-                :title="ativ.titulo"
+                :title="`${ativ.titulo}${ativ.entregaCidade ? ` · ${ativ.entregaCidade}` : ''}`"
                 @click="emit('selecionar', ativ)"
               >
                 <span class="block font-medium truncate">{{ ativ.titulo }}</span>
@@ -99,8 +88,6 @@ function rotulo(a: Atividade) {
         </div>
       </div>
     </div>
-
-    <!-- Mês -->
     <div v-else class="overflow-x-auto rounded-md border border-borda bg-branco">
       <div class="grid min-w-[640px] grid-cols-7 border-b border-borda bg-marfim/60">
         <div

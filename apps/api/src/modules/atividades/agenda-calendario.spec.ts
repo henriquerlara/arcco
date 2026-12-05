@@ -12,7 +12,7 @@ import {
   rotuloHorarioAgenda,
 } from '@arcco/contratos';
 
-describe('ECOL-22 helpers calendário', () => {
+describe('helpers calendário', () => {
   it('semana começa na segunda e fecha no domingo', () => {
     // Quarta 2026-10-28
     const ref = new Date(2026, 9, 28, 15, 0, 0);

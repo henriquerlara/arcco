@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   ChaveEtapaSistema,
+  apresentarChecklistPedido,
   FaseKanbanPedido,
   OrigemHistoricoEtapa,
   PermissaoComercial,
@@ -10,14 +11,19 @@ import {
   StatusOrcamento,
   StatusPagamentoPedido,
   StatusPedido,
+  TipoAtividade,
   TipoAuditoria,
   TipoChecklistPedido,
+  criarRespostaPaginada,
   possuiPermissao,
+  normalizarModulosEmpresa,
+  type ModulosEmpresa,
   type cancelarPedidoSchema,
   type converterOrcamentoPedidoSchema,
   type marcarChecklistSchema,
   type marcarPagamentoRecebidoSchema,
   type moverPedidoKanbanSchema,
+  type paginacaoQuerySchema,
 } from '@arcco/contratos';
 import type { z } from 'zod';
 import { PrismaService } from '../../database/prisma.service';
@@ -30,51 +36,45 @@ import {
   montarLinhasPagamento,
   type EntradaConversaoPagamento,
 } from './pagamentos-pedido';
-
+import {
+  colunaLogicaPedido,
+  ehRetrocessoFasePedido,
+  rotuloColuna,
+} from '../oportunidades/kanban-comercial';
+type PaginacaoQuery = z.infer<typeof paginacaoQuerySchema>;
 const INCLUDE = {
   itens: { orderBy: { ordem: 'asc' as const } },
 } as const;
-
 const INCLUDE_COMPLETO = {
   itens: { orderBy: { ordem: 'asc' as const } },
   pagamentos: { orderBy: { ordem: 'asc' as const } },
-  comissao: true,
-  checklist: { orderBy: { ordem: 'asc' as const } },
+  comissoes: { orderBy: { criadoEm: 'asc' as const } },
+  checklist: true,
   itensSeparacao: { orderBy: { ordem: 'asc' as const } },
   itensCompra: { orderBy: { ordem: 'asc' as const } },
 } as const;
-
 type Tx = Prisma.TransactionClient;
 type ConverterInput = z.infer<typeof converterOrcamentoPedidoSchema>;
 type CancelarInput = z.infer<typeof cancelarPedidoSchema>;
 type MoverKanbanInput = z.infer<typeof moverPedidoKanbanSchema>;
-type Ator = { id: string; perfil: string };
-
-const FASES_MANUAIS = new Set<string>(Object.values(FaseKanbanPedido));
-
+type Ator = {
+  id: string;
+  perfil: string;
+};
+const FASES_KANBAN = new Set<string>([
+  ...Object.values(FaseKanbanPedido),
+  ChaveEtapaSistema.PEDIDO_FINALIZADO,
+]);
+const FASES_MANUAIS_CAMPO = new Set<string>(Object.values(FaseKanbanPedido));
 const STATUS_ELEGIVEIS: StatusOrcamento[] = [
   StatusOrcamento.RASCUNHO,
   StatusOrcamento.ENVIADO,
   StatusOrcamento.ACEITO,
 ];
-
 const STATUS_SUBSTITUIVEIS: StatusOrcamento[] = STATUS_ELEGIVEIS;
-
-const ROTULOS_CHECKLIST: Record<
-  (typeof TipoChecklistPedido)[keyof typeof TipoChecklistPedido],
-  string
-> = {
-  PAGAMENTO_RECEBIDO: 'Pagamento recebido',
-  ITENS_COMPRADOS: 'Itens faltantes comprados',
-  MATERIAL_SEPARADO: 'Material separado',
-  NF_EMITIDA: 'Nota fiscal emitida',
-  ENTREGUE: 'Entregue',
-  COMISSAO_PAGA: 'Comissão do parceiro paga',
-};
-
 /**
- * ECOL-16/17 — estrutura + conversão operacional.
- * Base da RT = total do pedido (P1 / §16.4) até ECOL-02 tornar configurável.
+ * estrutura + conversão operacional.
+ * Base da RT = total do pedido.
  */
 @Injectable()
 export class PedidosService {
@@ -84,11 +84,7 @@ export class PedidosService {
     private readonly produtos: ProdutosService,
     private readonly auditoria: AuditoriaService,
   ) {}
-
   async listarPorOportunidade(empresaId: string, oportunidadeId: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
     const opp = await this.prisma.oportunidade.findFirst({
       where: { id: oportunidadeId, empresaId },
       select: { id: true },
@@ -101,11 +97,64 @@ export class PedidosService {
     });
     return lista.map((p) => this.serializarPedido(p));
   }
-
-  async obter(empresaId: string, id: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
+  /** Lista paginada de pedidos da empresa (tela Negócios · Lista). */
+  async listar(
+    empresaId: string,
+    query: PaginacaoQuery & {
+      responsavelId?: string;
+      faseKanban?: string;
+      status?: string;
+    },
+  ) {
+    const where: Prisma.PedidoWhereInput = { empresaId };
+    if (query.status) {
+      where.status = query.status as StatusPedido;
     }
+    if (query.faseKanban) {
+      where.faseKanban = query.faseKanban as FaseKanbanPedido;
+    }
+    if (query.responsavelId) {
+      where.oportunidade = { responsavelId: query.responsavelId };
+    }
+    const termo = query.busca?.trim();
+    if (termo) {
+      where.OR = [
+        { numero: { contains: termo, mode: 'insensitive' } },
+        { oportunidade: { codigo: { contains: termo, mode: 'insensitive' } } },
+        { oportunidade: { titulo: { contains: termo, mode: 'insensitive' } } },
+        { oportunidade: { contato: { nome: { contains: termo, mode: 'insensitive' } } } },
+      ];
+    }
+    const includeLista = {
+      ...INCLUDE_COMPLETO,
+      oportunidade: {
+        select: {
+          id: true,
+          codigo: true,
+          titulo: true,
+          responsavelId: true,
+          contato: { select: { id: true, nome: true } },
+        },
+      },
+    } as const;
+    const [dados, total] = await this.prisma.$transaction([
+      this.prisma.pedido.findMany({
+        where,
+        include: includeLista,
+        orderBy: { criadoEm: 'desc' },
+        skip: (query.pagina - 1) * query.porPagina,
+        take: query.porPagina,
+      }),
+      this.prisma.pedido.count({ where }),
+    ]);
+    return criarRespostaPaginada(
+      dados.map((p) => this.serializarPedidoLista(p)),
+      total,
+      query.pagina,
+      query.porPagina,
+    );
+  }
+  async obter(empresaId: string, id: string) {
     const pedido = await this.prisma.pedido.findFirst({
       where: { id, empresaId },
       include: INCLUDE_COMPLETO,
@@ -113,12 +162,11 @@ export class PedidosService {
     if (!pedido) throw Erros.naoEncontrado('PEDIDO_NAO_ENCONTRADO', 'Pedido nao encontrado');
     return this.serializarPedido(pedido);
   }
-
   /**
    * Cria Pedido + ItemPedido a partir do orçamento (snapshot comercial).
    * - Não altera status do orçamento.
    * - Não movimenta estoque, pagamentos, comissão nem checklist.
-   * - Aceita `tx` externo para a transação da ECOL-17.
+   * - Aceita `tx` externo para a transação da .
    */
   async criarEstruturaAPartirDeOrcamento(
     empresaId: string,
@@ -126,10 +174,6 @@ export class PedidosService {
     usuarioId: string | null,
     txExterno?: Tx,
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
-
     const executar = async (tx: Tx) => {
       const orcamento = await tx.orcamento.findFirst({
         where: { id: orcamentoId, empresaId },
@@ -151,7 +195,6 @@ export class PedidosService {
           'Orcamento cancelado, recusado ou substituido nao gera pedido',
         );
       }
-
       const existente = await tx.pedido.findFirst({
         where: { orcamentoId: orcamento.id },
         select: { id: true, numero: true },
@@ -162,9 +205,7 @@ export class PedidosService {
           `Orcamento ja possui o pedido ${existente.numero}`,
         );
       }
-
       const numero = await this.reservarNumero(tx, empresaId);
-
       try {
         const pedido = await tx.pedido.create({
           data: {
@@ -219,15 +260,14 @@ export class PedidosService {
         throw e;
       }
     };
-
     if (txExterno) return executar(txExterno);
     return this.prisma.$transaction((tx) => executar(tx));
   }
-
   /** Pré-visualização sem gravações. */
   async previsualizarConversao(empresaId: string, orcamentoId: string, ator: Ator) {
-    await this.afirmarEcolumeEConverter(empresaId, ator);
+    const modulos = await this.afirmarComercialEConverter(empresaId, ator);
     const ctx = await this.carregarContextoConversao(empresaId, orcamentoId);
+    this.afirmarModulosDaConversao(modulos, ctx);
     const previsao = await this.preverEstoque(empresaId, ctx.orcamento.itens);
     const outros = ctx.outrosOrcamentos.map((o) => ({
       id: o.id,
@@ -235,7 +275,7 @@ export class PedidosService {
       status: o.status,
       total: o.total,
     }));
-    const comissao = this.preverComissao(ctx.oportunidade, ctx.orcamento.total);
+    const comissoes = this.preverComissoes(ctx.oportunidade, ctx.orcamento.total);
     return {
       orcamento: {
         id: ctx.orcamento.id,
@@ -252,11 +292,13 @@ export class PedidosService {
           desconto: i.desconto,
           totalLinha: i.totalLinha,
           controlaEstoque: i.produtoId
-            ? previsao.porProduto.get(i.produtoId)?.controlaEstoque ?? false
+            ? (previsao.porProduto.get(i.produtoId)?.controlaEstoque ?? false)
             : false,
-          saldoAtual: i.produtoId ? previsao.porProduto.get(i.produtoId)?.saldoAtual ?? null : null,
+          saldoAtual: i.produtoId
+            ? (previsao.porProduto.get(i.produtoId)?.saldoAtual ?? null)
+            : null,
           saldoPrevisto: i.produtoId
-            ? previsao.porProduto.get(i.produtoId)?.saldoPrevisto ?? null
+            ? (previsao.porProduto.get(i.produtoId)?.saldoPrevisto ?? null)
             : null,
           negativoPrevisto: i.produtoId
             ? (previsao.porProduto.get(i.produtoId)?.saldoPrevisto ?? 0) < 0
@@ -264,22 +306,22 @@ export class PedidosService {
         })),
       },
       outrosOrcamentosAbertos: outros,
-      comissao,
+      comissoes,
+      /** Compat: primeira comissão (legado UI/testes). */
+      comissao: comissoes[0] ?? null,
       avisosEstoqueNegativo: previsao.negativos,
     };
   }
-
   /** Conversão atômica no banco operacional (auditoria na mesma TX). */
   async converter(empresaId: string, dto: ConverterInput, ator: Ator) {
-    await this.afirmarEcolumeEConverter(empresaId, ator);
-
+    const modulos = await this.afirmarComercialEConverter(empresaId, ator);
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`
           SELECT pg_advisory_xact_lock(hashtext(${`${empresaId}:conv-orc:${dto.orcamentoId}`}))
         `;
-
         const ctx = await this.carregarContextoConversao(empresaId, dto.orcamentoId, tx);
+        this.afirmarModulosDaConversao(modulos, ctx);
         if (ctx.orcamento.status === StatusOrcamento.CONVERTIDO) {
           throw Erros.conflito('ORCAMENTO_JA_CONVERTIDO', 'Orcamento ja convertido');
         }
@@ -289,19 +331,16 @@ export class PedidosService {
             'Orcamento nao elegivel para conversao',
           );
         }
-
         const pedido = await this.criarEstruturaAPartirDeOrcamento(
           empresaId,
           dto.orcamentoId,
           ator.id,
           tx,
         );
-
         await tx.orcamento.update({
           where: { id: ctx.orcamento.id },
           data: { status: StatusOrcamento.CONVERTIDO, vigente: true },
         });
-
         const substituir = [...new Set(dto.orcamentosSubstituirIds ?? [])].filter(
           (id) => id !== ctx.orcamento.id,
         );
@@ -315,7 +354,6 @@ export class PedidosService {
           });
           substituidos.push(id);
         }
-
         await tx.orcamento.updateMany({
           where: {
             empresaId,
@@ -325,7 +363,6 @@ export class PedidosService {
           },
           data: { vigente: false },
         });
-
         const baixa = await this.produtos.baixarPorPedido(
           tx,
           empresaId,
@@ -338,7 +375,6 @@ export class PedidosService {
           },
           ator.id,
         );
-
         if (baixa.separacao.length) {
           await tx.itemSeparacaoPedido.createMany({
             data: baixa.separacao.map((s) => ({
@@ -361,7 +397,6 @@ export class PedidosService {
             })),
           });
         }
-
         const pag = montarLinhasPagamento(pedido.total, dto as EntradaConversaoPagamento);
         for (const linha of pag.linhas) {
           await tx.pagamentoPedido.create({
@@ -378,34 +413,24 @@ export class PedidosService {
             },
           });
         }
-
         let comissaoId: string | null = null;
-        const prevComissao = this.preverComissao(ctx.oportunidade, pedido.total);
-        if (prevComissao) {
+        const prevComissoes = this.preverComissoes(ctx.oportunidade, pedido.total);
+        for (const prev of prevComissoes) {
           const criada = await tx.comissaoPedido.create({
             data: {
               empresaId,
               pedidoId: pedido.id,
-              parceiroId: prevComissao.parceiroId,
-              rtPercentual: new Prisma.Decimal(prevComissao.rtPercentual.toFixed(4)),
-              baseCalculo: new Prisma.Decimal(prevComissao.baseCalculo.toFixed(4)),
-              valorComissao: new Prisma.Decimal(prevComissao.valorComissao.toFixed(4)),
+              parceiroId: prev.parceiroId,
+              rtPercentual: new Prisma.Decimal(prev.rtPercentual.toFixed(4)),
+              baseCalculo: new Prisma.Decimal(prev.baseCalculo.toFixed(4)),
+              valorComissao: new Prisma.Decimal(prev.valorComissao.toFixed(4)),
               status: StatusComissaoPedido.A_PAGAR,
             },
           });
-          comissaoId = criada.id;
+          if (!comissaoId) comissaoId = criada.id;
         }
-
-        await this.criarChecklist(
-          tx,
-          empresaId,
-          pedido.id,
-          baixa.compra.length > 0,
-          !!prevComissao,
-        );
-
+        await this.criarChecklist(tx, empresaId, pedido.id);
         await this.sincronizarEtapaAposConversao(tx, empresaId, ctx.oportunidade, ator.id);
-
         await this.auditoria.registrar(tx, {
           empresaId,
           usuarioId: ator.id,
@@ -429,7 +454,6 @@ export class PedidosService {
             itensCompra: baixa.compra.length,
           },
         });
-
         const completo = await tx.pedido.findFirstOrThrow({
           where: { id: pedido.id },
           include: INCLUDE_COMPLETO,
@@ -446,10 +470,9 @@ export class PedidosService {
               : null,
         };
       },
-      { timeout: 30_000 },
+      { timeout: 30000 },
     );
   }
-
   async marcarPagamentoRecebido(
     empresaId: string,
     pedidoId: string,
@@ -457,14 +480,10 @@ export class PedidosService {
     dto: z.infer<typeof marcarPagamentoRecebidoSchema>,
     ator: Ator,
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
     const ctx = await this.permissoes.resolver({ ...ator, empresaId });
     if (!possuiPermissao(ctx, PermissaoComercial.VER_PAGAMENTOS)) {
       throw Erros.semPermissao();
     }
-
     return this.prisma.$transaction(async (tx) => {
       const pedido = await tx.pedido.findFirst({
         where: { id: pedidoId, empresaId },
@@ -482,7 +501,7 @@ export class PedidosService {
       });
     });
   }
-
+  /** Marca/desmarca apenas o item manual “cliente pagou”. Não finaliza o pedido. */
   async marcarChecklist(
     empresaId: string,
     pedidoId: string,
@@ -490,10 +509,6 @@ export class PedidosService {
     dto: z.infer<typeof marcarChecklistSchema>,
     ator: Ator,
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
-
     return this.prisma.$transaction(async (tx) => {
       const pedido = await tx.pedido.findFirst({
         where: { id: pedidoId, empresaId },
@@ -505,22 +520,15 @@ export class PedidosService {
       }
       const item = pedido.checklist.find((c) => c.id === itemId);
       if (!item) throw Erros.naoEncontrado('CHECKLIST_NAO_ENCONTRADO', 'Item nao encontrado');
-      if (item.automatico && !item.aplicavel) {
+      if (item.tipo !== TipoChecklistPedido.PAGAMENTO_RECEBIDO) {
+        throw Erros.invalido(
+          'CHECKLIST_NAO_MANUAL',
+          'Somente a confirmação de pagamento pode ser alterada manualmente',
+        );
+      }
+      if (!item.aplicavel) {
         throw Erros.invalido('CHECKLIST_NAO_APLICAVEL', 'Item nao aplicavel');
       }
-      if (item.automatico && item.tipo === TipoChecklistPedido.NF_EMITIDA) {
-        throw Erros.invalido(
-          'CHECKLIST_AUTOMATICO',
-          'Nota fiscal sera marcada pela integracao futura',
-        );
-      }
-      if (item.automatico && item.tipo === TipoChecklistPedido.COMISSAO_PAGA) {
-        throw Erros.invalido(
-          'CHECKLIST_AUTOMATICO',
-          'Comissao sera marcada pelo pagamento da RT',
-        );
-      }
-
       await tx.checklistItemPedido.update({
         where: { id: item.id },
         data: {
@@ -529,45 +537,6 @@ export class PedidosService {
           usuarioId: ator.id,
         },
       });
-
-      const checklist = await tx.checklistItemPedido.findMany({ where: { pedidoId } });
-      const aplicaveis = checklist.filter((c) => c.aplicavel);
-      const completo =
-        aplicaveis.length > 0 && aplicaveis.every((c) => c.concluido);
-      if (completo && pedido.status !== StatusPedido.FINALIZADO) {
-        await tx.pedido.update({
-          where: { id: pedidoId },
-          data: { status: StatusPedido.FINALIZADO, finalizadoEm: new Date() },
-        });
-        await tx.historicoFasePedido.create({
-          data: {
-            empresaId,
-            pedidoId,
-            faseAnterior: pedido.faseKanban,
-            faseNova: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-            origem: 'CHECKLIST',
-            usuarioId: ator.id,
-            motivo: 'Checklist 100%',
-          },
-        });
-      } else if (!completo && pedido.status === StatusPedido.FINALIZADO) {
-        await tx.pedido.update({
-          where: { id: pedidoId },
-          data: { status: StatusPedido.CONFIRMADO, finalizadoEm: null },
-        });
-        await tx.historicoFasePedido.create({
-          data: {
-            empresaId,
-            pedidoId,
-            faseAnterior: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-            faseNova: pedido.faseKanban || FaseKanbanPedido.ENTREGUE,
-            origem: 'CHECKLIST',
-            usuarioId: ator.id,
-            motivo: 'Checklist reaberto',
-          },
-        });
-      }
-
       const atualizado = await tx.pedido.findFirstOrThrow({
         where: { id: pedidoId, empresaId },
         include: INCLUDE_COMPLETO,
@@ -575,25 +544,102 @@ export class PedidosService {
       return this.serializarPedido(atualizado);
     });
   }
-
+  async historicoFases(empresaId: string, pedidoId: string) {
+    const pedido = await this.prisma.pedido.findFirst({
+      where: { id: pedidoId, empresaId },
+      select: { id: true },
+    });
+    if (!pedido) throw Erros.naoEncontrado('PEDIDO_NAO_ENCONTRADO', 'Pedido nao encontrado');
+    const linhas = await this.prisma.historicoFasePedido.findMany({
+      where: { empresaId, pedidoId },
+      orderBy: { criadoEm: 'desc' },
+    });
+    return linhas.map((h) => ({
+      id: h.id,
+      faseAnterior: h.faseAnterior,
+      faseNova: h.faseNova,
+      rotuloAnterior: h.faseAnterior ? rotuloColuna(h.faseAnterior) : null,
+      rotuloNova: rotuloColuna(h.faseNova),
+      origem: h.origem,
+      usuarioId: h.usuarioId,
+      motivo: h.motivo,
+      retrocesso: h.faseAnterior != null && ehRetrocessoFasePedido(h.faseAnterior, h.faseNova),
+      criadoEm: h.criadoEm,
+    }));
+  }
   /**
-   * ECOL-19 — move card de pedido entre colunas pós-venda.
-   * Não altera estoque, pagamentos nem comissão. Pronto para entrega / Entregue
-   * marcam Material separado no checklist (implica separação concluída).
+   * Avisos ao avançar no kanban pulando automação (extensível).
+   * Só aplica em avanço; retrocesso usa `permitirRetrocesso`.
+   */
+  private async coletarAvisosAutomacaoKanban(
+    tx: Prisma.TransactionClient,
+    empresaId: string,
+    pedidoId: string,
+    destino: string,
+  ): Promise<
+    Array<{
+      codigo: string;
+      mensagem: string;
+      entregaAtividadeId?: string;
+    }>
+  > {
+    const avisos: Array<{
+      codigo: string;
+      mensagem: string;
+      entregaAtividadeId?: string;
+    }> = [];
+    const destinoExigeEntrega =
+      destino === FaseKanbanPedido.ENTREGUE || destino === ChaveEtapaSistema.PEDIDO_FINALIZADO;
+    if (!destinoExigeEntrega) return avisos;
+    const histEntrega = await tx.historicoFasePedido.findFirst({
+      where: {
+        empresaId,
+        pedidoId,
+        origem: 'ENTREGA',
+        faseNova: FaseKanbanPedido.ENTREGUE,
+      },
+      select: { id: true },
+    });
+    const entregaJaConcluida = Boolean(histEntrega);
+    const entregaAberta = await tx.atividade.findFirst({
+      where: {
+        empresaId,
+        pedidoId,
+        tipo: TipoAtividade.ENTREGA,
+        concluida: false,
+      },
+      orderBy: { vencimento: 'asc' },
+      select: { id: true },
+    });
+    if (entregaAberta) {
+      avisos.push({
+        codigo: 'ENTREGA_EM_ABERTO',
+        mensagem:
+          'Há uma entrega agendada em aberto. Você pode concluí-la na Agenda ou mover o card mesmo assim.',
+        entregaAtividadeId: entregaAberta.id,
+      });
+    }
+    if (!entregaJaConcluida) {
+      avisos.push({
+        codigo: 'ENTREGA_NAO_CONCLUIDA',
+        mensagem:
+          'A entrega ainda não foi marcada como feita. Tem certeza que quer avançar no kanban por cima disso?',
+      });
+    }
+    return avisos;
+  }
+  /**
+   * Move o pedido no funil pós-venda (inclui Finalizado).
+   * Kanban é a fonte da verdade; pagamento é independente.
    */
   async moverKanban(empresaId: string, pedidoId: string, dto: MoverKanbanInput, ator: Ator) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
-    if (!FASES_MANUAIS.has(dto.faseKanban)) {
+    if (!FASES_KANBAN.has(dto.faseKanban)) {
       throw Erros.invalido('TRANSICAO_INVALIDA', 'Fase Kanban invalida');
     }
-
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`
         SELECT pg_advisory_xact_lock(hashtext(${`${empresaId}:ped-kanban:${pedidoId}`}))
       `;
-
       const pedido = await tx.pedido.findFirst({
         where: { id: pedidoId, empresaId },
         include: { checklist: true },
@@ -602,14 +648,7 @@ export class PedidosService {
       if (pedido.status === StatusPedido.CANCELADO) {
         throw Erros.invalido('PEDIDO_CANCELADO', 'Pedido cancelado fora do funil ativo');
       }
-      if (pedido.status === StatusPedido.FINALIZADO) {
-        throw Erros.invalido(
-          'TRANSICAO_INVALIDA',
-          'Pedido finalizado so reabre via checklist incompleto',
-        );
-      }
-
-      const faseAtual = pedido.faseKanban || FaseKanbanPedido.PEDIDO_CONFIRMADO;
+      const faseAtual = colunaLogicaPedido(pedido);
       if (faseAtual === dto.faseKanban) {
         const atual = await tx.pedido.findFirstOrThrow({
           where: { id: pedidoId, empresaId },
@@ -617,11 +656,76 @@ export class PedidosService {
         });
         return this.serializarPedido(atual);
       }
-
-      await tx.pedido.update({
-        where: { id: pedidoId },
-        data: { faseKanban: dto.faseKanban as never },
-      });
+      const retrocesso = ehRetrocessoFasePedido(faseAtual, dto.faseKanban);
+      if (retrocesso && !dto.permitirRetrocesso) {
+        throw Erros.invalido(
+          'RETROCESSO_KANBAN',
+          'Confirme o retrocesso para voltar a fase no kanban',
+        );
+      }
+      let avisosConfirmados: Array<{
+        codigo: string;
+        mensagem: string;
+      }> = [];
+      if (!retrocesso) {
+        const avisos = await this.coletarAvisosAutomacaoKanban(
+          tx,
+          empresaId,
+          pedidoId,
+          dto.faseKanban,
+        );
+        if (avisos.length && !dto.confirmarAvisos) {
+          throw Erros.conflito(
+            'AVISOS_KANBAN',
+            'Este movimento pula uma etapa que costuma ser automática. Confirme para continuar.',
+            { avisos },
+          );
+        }
+        avisosConfirmados = avisos;
+      }
+      if (dto.marcarPago) {
+        const pago = pedido.checklist.find(
+          (c) => c.tipo === TipoChecklistPedido.PAGAMENTO_RECEBIDO && c.aplicavel,
+        );
+        if (pago && !pago.concluido) {
+          await tx.checklistItemPedido.update({
+            where: { id: pago.id },
+            data: {
+              concluido: true,
+              concluidoEm: new Date(),
+              usuarioId: ator.id,
+            },
+          });
+        }
+      }
+      let motivo = retrocesso
+        ? `Retrocesso no kanban: ${rotuloColuna(faseAtual)} → ${rotuloColuna(dto.faseKanban)}`
+        : `Movimento no kanban: ${rotuloColuna(faseAtual)} → ${rotuloColuna(dto.faseKanban)}`;
+      if (avisosConfirmados.length) {
+        motivo += ` (avisos confirmados: ${avisosConfirmados.map((a) => a.codigo).join(', ')})`;
+      }
+      if (dto.faseKanban === ChaveEtapaSistema.PEDIDO_FINALIZADO) {
+        await tx.pedido.update({
+          where: { id: pedidoId },
+          data: {
+            status: StatusPedido.FINALIZADO,
+            finalizadoEm: new Date(),
+            // Mantém a última fase operacional válida no campo enum.
+            faseKanban: FASES_MANUAIS_CAMPO.has(pedido.faseKanban ?? '')
+              ? (pedido.faseKanban as never)
+              : FaseKanbanPedido.ENTREGUE,
+          },
+        });
+      } else {
+        await tx.pedido.update({
+          where: { id: pedidoId },
+          data: {
+            faseKanban: dto.faseKanban as never,
+            status: StatusPedido.CONFIRMADO,
+            finalizadoEm: null,
+          },
+        });
+      }
       await tx.historicoFasePedido.create({
         data: {
           empresaId,
@@ -630,61 +734,9 @@ export class PedidosService {
           faseNova: dto.faseKanban,
           origem: 'MANUAL',
           usuarioId: ator.id,
+          motivo,
         },
       });
-
-      // Pronto/Entregue implica material separado; voltar para Confirmado/Separação desfaz.
-      const implicaMaterialPronto =
-        dto.faseKanban === FaseKanbanPedido.PRONTO_ENTREGA ||
-        dto.faseKanban === FaseKanbanPedido.ENTREGUE;
-      const voltaAntesDePronto =
-        dto.faseKanban === FaseKanbanPedido.PEDIDO_CONFIRMADO ||
-        dto.faseKanban === FaseKanbanPedido.EM_SEPARACAO;
-      const material = pedido.checklist.find(
-        (c) => c.tipo === TipoChecklistPedido.MATERIAL_SEPARADO && c.aplicavel,
-      );
-      if (material && implicaMaterialPronto && !material.concluido) {
-        await tx.checklistItemPedido.update({
-          where: { id: material.id },
-          data: {
-            concluido: true,
-            concluidoEm: new Date(),
-            usuarioId: ator.id,
-          },
-        });
-      } else if (material && voltaAntesDePronto && material.concluido) {
-        await tx.checklistItemPedido.update({
-          where: { id: material.id },
-          data: {
-            concluido: false,
-            concluidoEm: null,
-            usuarioId: ator.id,
-          },
-        });
-      }
-
-      const checklist = await tx.checklistItemPedido.findMany({ where: { pedidoId } });
-      const aplicaveis = checklist.filter((c) => c.aplicavel);
-      const completo = aplicaveis.length > 0 && aplicaveis.every((c) => c.concluido);
-      // Aqui status já não é CANCELADO/FINALIZADO (bloqueados acima).
-      if (completo) {
-        await tx.pedido.update({
-          where: { id: pedidoId },
-          data: { status: StatusPedido.FINALIZADO, finalizadoEm: new Date() },
-        });
-        await tx.historicoFasePedido.create({
-          data: {
-            empresaId,
-            pedidoId,
-            faseAnterior: dto.faseKanban,
-            faseNova: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-            origem: 'CHECKLIST',
-            usuarioId: ator.id,
-            motivo: 'Checklist 100% apos Pronto para entrega',
-          },
-        });
-      }
-
       const atualizado = await tx.pedido.findFirstOrThrow({
         where: { id: pedidoId, empresaId },
         include: INCLUDE_COMPLETO,
@@ -692,15 +744,11 @@ export class PedidosService {
       return this.serializarPedido(atualizado);
     });
   }
-
   /**
-   * ECOL-18 — cancelamento com estorno das baixas reais, comissão CANCELADA,
+   * cancelamento com estorno das baixas reais, comissão CANCELADA,
    * orçamento RECUSADO. Bloqueia se houver NF-e AUTORIZADA no orçamento de origem.
    */
   async cancelar(empresaId: string, pedidoId: string, dto: CancelarInput, ator: Ator) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
     const ctxPerm = await this.permissoes.resolver({ ...ator, empresaId });
     if (!possuiPermissao(ctxPerm, PermissaoComercial.CANCELAR_PEDIDO)) {
       throw Erros.semPermissao();
@@ -712,13 +760,11 @@ export class PedidosService {
     if (motivo.length < 3) {
       throw Erros.invalido('MOTIVO_OBRIGATORIO', 'Informe o motivo do cancelamento');
     }
-
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`
           SELECT pg_advisory_xact_lock(hashtext(${`${empresaId}:canc-ped:${pedidoId}`}))
         `;
-
         const pedido = await tx.pedido.findFirst({
           where: { id: pedidoId, empresaId },
           include: INCLUDE_COMPLETO,
@@ -727,8 +773,7 @@ export class PedidosService {
         if (pedido.status === StatusPedido.CANCELADO) {
           throw Erros.conflito('PEDIDO_JA_CANCELADO', 'Pedido ja cancelado');
         }
-
-        // ECOL-18 + ECOL-24: qualquer NF AUTORIZADA do pedido (parcial) ou do orçamento legado.
+        // + qualquer NF AUTORIZADA do pedido (parcial) ou do orçamento legado.
         const nfAutorizada = await tx.notaFiscal.findFirst({
           where: {
             empresaId,
@@ -751,7 +796,6 @@ export class PedidosService {
             },
           );
         }
-
         const estorno = await this.produtos.estornarPorPedido(
           tx,
           empresaId,
@@ -763,14 +807,14 @@ export class PedidosService {
           },
           ator.id,
         );
-
         let comissaoAntes: string | null = null;
         let comissaoJaPaga = false;
-        if (pedido.comissao) {
-          comissaoAntes = pedido.comissao.status;
-          comissaoJaPaga = pedido.comissao.status === StatusComissaoPedido.PAGA;
+        const comissoesPed = pedido.comissoes ?? [];
+        for (const comissao of comissoesPed) {
+          if (!comissaoAntes) comissaoAntes = comissao.status;
+          if (comissao.status === StatusComissaoPedido.PAGA) comissaoJaPaga = true;
           await tx.comissaoPedido.update({
-            where: { id: pedido.comissao.id },
+            where: { id: comissao.id },
             data: { status: StatusComissaoPedido.CANCELADA },
           });
           await this.auditoria.registrar(tx, {
@@ -778,26 +822,24 @@ export class PedidosService {
             usuarioId: ator.id,
             tipo: TipoAuditoria.ALTERACAO_COMISSAO,
             entidade: 'comissao_pedido',
-            entidadeId: pedido.comissao.id,
+            entidadeId: comissao.id,
             anterior: {
-              status: pedido.comissao.status,
-              pagoEm: pedido.comissao.pagoEm,
-              formaPagamento: pedido.comissao.formaPagamento,
+              status: comissao.status,
+              pagoEm: comissao.pagoEm,
+              formaPagamento: comissao.formaPagamento,
             },
             posterior: {
               status: StatusComissaoPedido.CANCELADA,
-              pagoEm: pedido.comissao.pagoEm,
-              formaPagamento: pedido.comissao.formaPagamento,
-              tratamentoFinanceiroManual: comissaoJaPaga,
+              pagoEm: comissao.pagoEm,
+              formaPagamento: comissao.formaPagamento,
+              tratamentoFinanceiroManual: comissao.status === StatusComissaoPedido.PAGA,
             },
           });
         }
-
         await tx.orcamento.update({
           where: { id: pedido.orcamentoId },
           data: { status: StatusOrcamento.RECUSADO, vigente: false },
         });
-
         const agora = new Date();
         const faseAntes =
           pedido.status === StatusPedido.FINALIZADO
@@ -824,13 +866,11 @@ export class PedidosService {
             motivo,
           },
         });
-
         const valorRecebido = arredondarDinheiro(
           (pedido.pagamentos ?? [])
             .filter((p) => p.status === StatusPagamentoPedido.RECEBIDO)
             .reduce((a, p) => a + Number(p.valor), 0),
         );
-
         await this.auditoria.registrar(tx, {
           empresaId,
           usuarioId: ator.id,
@@ -848,13 +888,12 @@ export class PedidosService {
             canceladoEm: agora.toISOString(),
             orcamentoStatus: StatusOrcamento.RECUSADO,
             estornos: estorno.estornos,
-            comissaoStatus: pedido.comissao ? StatusComissaoPedido.CANCELADA : null,
+            comissaoStatus: comissoesPed.length ? StatusComissaoPedido.CANCELADA : null,
             comissaoJaPaga,
             valorRecebidoPreservado: valorRecebido,
             funil: 'pedido_cancelado_fora_do_ativo',
           },
         });
-
         const completo = await tx.pedido.findFirstOrThrow({
           where: { id: pedido.id },
           include: INCLUDE_COMPLETO,
@@ -877,12 +916,11 @@ export class PedidosService {
             : null,
         };
       },
-      { timeout: 30_000 },
+      { timeout: 30000 },
     );
   }
-
   /**
-   * Preparação ECOL-10b / §9.3 — marca comissão paga e checklist, sem extrato.
+   * Marca comissão paga e checklist, sem criar lançamento de extrato.
    */
   async marcarComissaoPaga(
     empresaId: string,
@@ -890,93 +928,62 @@ export class PedidosService {
     ator: Ator,
     formaPagamento?: string | null,
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
     const ctx = await this.permissoes.resolver({ ...ator, empresaId });
     if (!possuiPermissao(ctx, PermissaoComercial.VER_COMISSOES)) {
       throw Erros.semPermissao();
     }
-
     return this.prisma.$transaction(async (tx) => {
-      const comissao = await tx.comissaoPedido.findFirst({
+      const comissoes = await tx.comissaoPedido.findMany({
         where: { pedidoId, empresaId },
+        orderBy: { criadoEm: 'asc' },
       });
-      if (!comissao) throw Erros.naoEncontrado('COMISSAO_NAO_ENCONTRADA', 'Comissao nao encontrada');
-      if (comissao.status === StatusComissaoPedido.CANCELADA) {
-        throw Erros.invalido('COMISSAO_CANCELADA', 'Comissao cancelada');
+      if (!comissoes.length) {
+        throw Erros.naoEncontrado('COMISSAO_NAO_ENCONTRADA', 'Comissao nao encontrada');
       }
-      // Idempotente: já paga não altera nem gera segundo log (§16.3 / ECOL-27b).
-      if (comissao.status === StatusComissaoPedido.PAGA) {
+      const aPagar = comissoes.filter((c) => c.status === StatusComissaoPedido.A_PAGAR);
+      const canceladas = comissoes.filter((c) => c.status === StatusComissaoPedido.CANCELADA);
+      if (!aPagar.length) {
+        if (canceladas.length === comissoes.length) {
+          throw Erros.invalido('COMISSAO_CANCELADA', 'Comissao cancelada');
+        }
+        // Idempotente: todas já pagas.
         const atual = await tx.pedido.findFirstOrThrow({
           where: { id: pedidoId, empresaId },
           include: INCLUDE_COMPLETO,
         });
         return this.serializarPedido(atual);
       }
-
       const pagoEm = new Date();
       const forma = formaPagamento ?? null;
-      await tx.comissaoPedido.update({
-        where: { id: comissao.id },
-        data: {
-          status: StatusComissaoPedido.PAGA,
-          pagoEm,
-          formaPagamento: forma,
-        },
-      });
-      await this.auditoria.registrar(tx, {
-        empresaId,
-        usuarioId: ator.id,
-        tipo: TipoAuditoria.ALTERACAO_COMISSAO,
-        entidade: 'comissao_pedido',
-        entidadeId: comissao.id,
-        anterior: {
-          status: comissao.status,
-          pagoEm: comissao.pagoEm,
-          formaPagamento: comissao.formaPagamento,
-          valorComissao: Number(comissao.valorComissao),
-        },
-        posterior: {
-          status: StatusComissaoPedido.PAGA,
-          pagoEm: pagoEm.toISOString(),
-          formaPagamento: forma,
-          valorComissao: Number(comissao.valorComissao),
-          pedidoId,
-        },
-      });
-      await tx.checklistItemPedido.updateMany({
-        where: {
-          pedidoId,
-          tipo: TipoChecklistPedido.COMISSAO_PAGA,
-          aplicavel: true,
-        },
-        data: { concluido: true, concluidoEm: new Date(), usuarioId: ator.id },
-      });
-      const checklist = await tx.checklistItemPedido.findMany({ where: { pedidoId } });
-      const aplicaveis = checklist.filter((c) => c.aplicavel);
-      if (aplicaveis.length > 0 && aplicaveis.every((c) => c.concluido)) {
-        const ped = await tx.pedido.findFirst({
-          where: { id: pedidoId, empresaId },
-          select: { status: true, faseKanban: true },
+      for (const comissao of aPagar) {
+        await tx.comissaoPedido.update({
+          where: { id: comissao.id },
+          data: {
+            status: StatusComissaoPedido.PAGA,
+            pagoEm,
+            formaPagamento: forma,
+          },
         });
-        if (ped && ped.status !== StatusPedido.FINALIZADO) {
-          await tx.pedido.update({
-            where: { id: pedidoId },
-            data: { status: StatusPedido.FINALIZADO, finalizadoEm: new Date() },
-          });
-          await tx.historicoFasePedido.create({
-            data: {
-              empresaId,
-              pedidoId,
-              faseAnterior: ped.faseKanban,
-              faseNova: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-              origem: 'CHECKLIST',
-              usuarioId: ator.id,
-              motivo: 'Checklist 100% (comissao)',
-            },
-          });
-        }
+        await this.auditoria.registrar(tx, {
+          empresaId,
+          usuarioId: ator.id,
+          tipo: TipoAuditoria.ALTERACAO_COMISSAO,
+          entidade: 'comissao_pedido',
+          entidadeId: comissao.id,
+          anterior: {
+            status: comissao.status,
+            pagoEm: comissao.pagoEm,
+            formaPagamento: comissao.formaPagamento,
+            valorComissao: Number(comissao.valorComissao),
+          },
+          posterior: {
+            status: StatusComissaoPedido.PAGA,
+            pagoEm: pagoEm.toISOString(),
+            formaPagamento: forma,
+            valorComissao: Number(comissao.valorComissao),
+            pedidoId,
+          },
+        });
       }
       const atualizado = await tx.pedido.findFirstOrThrow({
         where: { id: pedidoId, empresaId },
@@ -985,17 +992,36 @@ export class PedidosService {
       return this.serializarPedido(atualizado);
     });
   }
-
-  private async afirmarEcolumeEConverter(empresaId: string, ator: Ator) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('PEDIDO_INDISPONIVEL', 'Pedidos so na personalizacao ECOLUME');
-    }
+  private async afirmarComercialEConverter(empresaId: string, ator: Ator) {
     const ctx = await this.permissoes.resolver({ ...ator, empresaId });
     if (!possuiPermissao(ctx, PermissaoComercial.CONVERTER_PEDIDO)) {
       throw Erros.semPermissao();
     }
+    return normalizarModulosEmpresa(ctx.modo === 'comercial' ? ctx.modulos : undefined);
   }
-
+  private afirmarModulosDaConversao(
+    modulos: ModulosEmpresa,
+    ctx: {
+      orcamento: {
+        itens: Array<{
+          produtoId: string | null;
+        }>;
+      };
+      oportunidade: {
+        parceiroId?: string | null;
+        parceiro2Id?: string | null;
+      };
+    },
+  ) {
+    if (!modulos.estoque && ctx.orcamento.itens.some((i) => i.produtoId)) {
+      throw Erros.semPermissao(
+        'Este orçamento usa produtos do estoque, módulo indisponível para esta empresa',
+      );
+    }
+    if (!modulos.parceiros && (ctx.oportunidade.parceiroId || ctx.oportunidade.parceiro2Id)) {
+      throw Erros.semPermissao('Este negócio usa parceiros, módulo indisponível para esta empresa');
+    }
+  }
   private async carregarContextoConversao(empresaId: string, orcamentoId: string, tx?: Tx) {
     const db = tx ?? this.prisma;
     const orcamento = await db.orcamento.findFirst({
@@ -1014,10 +1040,7 @@ export class PedidosService {
       orcamento.status === StatusOrcamento.SUBSTITUIDO ||
       orcamento.status === StatusOrcamento.CONVERTIDO
     ) {
-      throw Erros.invalido(
-        'ORCAMENTO_NAO_CONVERSIVEL',
-        'Orcamento nao elegivel para conversao',
-      );
+      throw Erros.invalido('ORCAMENTO_NAO_CONVERSIVEL', 'Orcamento nao elegivel para conversao');
     }
     const existente = await db.pedido.findFirst({
       where: { orcamentoId: orcamento.id },
@@ -1036,6 +1059,8 @@ export class PedidosService {
         etapaId: true,
         parceiroId: true,
         rtNegocio: true,
+        parceiro2Id: true,
+        rtNegocio2: true,
         etapa: { select: { id: true, nome: true } },
       },
     });
@@ -1054,18 +1079,17 @@ export class PedidosService {
     });
     return { orcamento, oportunidade, outrosOrcamentos };
   }
-
   private async preverEstoque(
     empresaId: string,
-    itens: Array<{ produtoId: string | null; quantidade: number }>,
+    itens: Array<{
+      produtoId: string | null;
+      quantidade: number;
+    }>,
   ) {
     const qtdPorProduto = new Map<string, number>();
     for (const item of itens) {
       if (!item.produtoId) continue;
-      qtdPorProduto.set(
-        item.produtoId,
-        (qtdPorProduto.get(item.produtoId) ?? 0) + item.quantidade,
-      );
+      qtdPorProduto.set(item.produtoId, (qtdPorProduto.get(item.produtoId) ?? 0) + item.quantidade);
     }
     const ids = [...qtdPorProduto.keys()];
     const produtos = ids.length
@@ -1083,7 +1107,11 @@ export class PedidosService {
         nome: string;
       }
     >();
-    const negativos: Array<{ produtoId: string; nome: string; saldoPrevisto: number }> = [];
+    const negativos: Array<{
+      produtoId: string;
+      nome: string;
+      saldoPrevisto: number;
+    }> = [];
     for (const p of produtos) {
       const qtd = qtdPorProduto.get(p.id) ?? 0;
       const saldoPrevisto = p.controlaEstoque ? p.estoqueAtual - qtd : p.estoqueAtual;
@@ -1099,83 +1127,77 @@ export class PedidosService {
     }
     return { porProduto, negativos };
   }
-
   /**
-   * Base = TOTAL_PEDIDO (P1 / ECOL-02). RT% = rtNegocio snapshot, não rtPadrao atual.
-   * Líquido não habilitado até regra do contador.
+   * Base = TOTAL_PEDIDO (P1 / ). RT% = rtNegocio snapshot, não rtPadrao atual.
+   * Até 2 linhas (parceiro + parceiro2).
    */
-  private preverComissao(
-    oportunidade: { parceiroId: string | null; rtNegocio: Prisma.Decimal | number | null },
+  private preverComissoes(
+    oportunidade: {
+      parceiroId: string | null;
+      rtNegocio: Prisma.Decimal | number | null;
+      parceiro2Id?: string | null;
+      rtNegocio2?: Prisma.Decimal | number | null;
+    },
     totalPedido: number,
   ) {
-    if (!oportunidade.parceiroId) return null;
-    const rt = Number(oportunidade.rtNegocio ?? 0);
-    if (!(rt > 0)) return null;
     const base = arredondarDinheiro(totalPedido);
-    const valor = arredondarDinheiro((base * rt) / 100);
-    return {
-      parceiroId: oportunidade.parceiroId,
-      rtPercentual: rt,
-      baseCalculo: base,
-      valorComissao: valor,
-      status: StatusComissaoPedido.A_PAGAR,
-      baseOrigem: 'TOTAL_PEDIDO' as const,
-    };
-  }
-
-  private async criarChecklist(
-    tx: Tx,
-    empresaId: string,
-    pedidoId: string,
-    temCompra: boolean,
-    temComissao: boolean,
-  ) {
-    const itens: Array<{
-      tipo: (typeof TipoChecklistPedido)[keyof typeof TipoChecklistPedido];
-      aplicavel: boolean;
-      automatico: boolean;
-      ordem: number;
+    const linhas: Array<{
+      parceiroId: string;
+      rtPercentual: number;
+      baseCalculo: number;
+      valorComissao: number;
+      status: typeof StatusComissaoPedido.A_PAGAR;
+      baseOrigem: 'TOTAL_PEDIDO';
+    }> = [];
+    const slots: Array<{
+      id: string | null | undefined;
+      rt: Prisma.Decimal | number | null | undefined;
     }> = [
-      { tipo: TipoChecklistPedido.PAGAMENTO_RECEBIDO, aplicavel: true, automatico: false, ordem: 0 },
-      {
-        tipo: TipoChecklistPedido.ITENS_COMPRADOS,
-        aplicavel: temCompra,
-        automatico: false,
-        ordem: 1,
-      },
-      { tipo: TipoChecklistPedido.MATERIAL_SEPARADO, aplicavel: true, automatico: false, ordem: 2 },
-      { tipo: TipoChecklistPedido.NF_EMITIDA, aplicavel: true, automatico: true, ordem: 3 },
-      { tipo: TipoChecklistPedido.ENTREGUE, aplicavel: true, automatico: false, ordem: 4 },
-      {
-        tipo: TipoChecklistPedido.COMISSAO_PAGA,
-        aplicavel: temComissao,
-        automatico: true,
-        ordem: 5,
-      },
+      { id: oportunidade.parceiroId, rt: oportunidade.rtNegocio },
+      { id: oportunidade.parceiro2Id, rt: oportunidade.rtNegocio2 },
     ];
-    await tx.checklistItemPedido.createMany({
-      data: itens.map((i) => ({
+    for (const slot of slots) {
+      if (!slot.id) continue;
+      const rt = Number(slot.rt ?? 0);
+      if (!(rt > 0)) continue;
+      linhas.push({
+        parceiroId: slot.id,
+        rtPercentual: rt,
+        baseCalculo: base,
+        valorComissao: arredondarDinheiro((base * rt) / 100),
+        status: StatusComissaoPedido.A_PAGAR,
+        baseOrigem: 'TOTAL_PEDIDO',
+      });
+    }
+    return linhas;
+  }
+  private async criarChecklist(tx: Tx, empresaId: string, pedidoId: string) {
+    await tx.checklistItemPedido.create({
+      data: {
         empresaId,
         pedidoId,
-        tipo: i.tipo,
-        rotulo: ROTULOS_CHECKLIST[i.tipo],
-        aplicavel: i.aplicavel,
-        automatico: i.automatico,
+        tipo: TipoChecklistPedido.PAGAMENTO_RECEBIDO,
+        aplicavel: true,
         concluido: false,
-        ordem: i.ordem,
-      })),
+      },
     });
   }
-
   /**
-   * ECOL-19: pré-venda é derivada dos ORCs abertos. Com pedido e sem ORC aberto,
+   * pré-venda é derivada dos ORCs abertos. Com pedido e sem ORC aberto,
    * o negócio some da pré-venda; não usamos etapa PEDIDO_CONFIRMADO no funil do negócio
    * (essa coluna é do card de pedido). Se ainda houver ORC aberto, garante Orçamento em aberto.
    */
   private async sincronizarEtapaAposConversao(
     tx: Tx,
     empresaId: string,
-    oportunidade: { id: string; etapaId: string; etapa: { id: string; nome: string } },
+    oportunidade: {
+      id: string;
+      etapaId: string;
+      etapa: {
+        id: string;
+        nome: string;
+      };
+    },
     usuarioId: string,
   ) {
     const abertos = await tx.orcamento.count({
@@ -1183,16 +1205,11 @@ export class PedidosService {
         empresaId,
         oportunidadeId: oportunidade.id,
         status: {
-          in: [
-            StatusOrcamento.RASCUNHO,
-            StatusOrcamento.ENVIADO,
-            StatusOrcamento.ACEITO,
-          ],
+          in: [StatusOrcamento.RASCUNHO, StatusOrcamento.ENVIADO, StatusOrcamento.ACEITO],
         },
       },
     });
     if (abertos === 0) return;
-
     const etapa = await tx.etapaFunil.findFirst({
       where: {
         empresaId,
@@ -1218,9 +1235,10 @@ export class PedidosService {
       },
     });
   }
-
   private serializarPedido(
-    pedido: Prisma.PedidoGetPayload<{ include: typeof INCLUDE_COMPLETO }>,
+    pedido: Prisma.PedidoGetPayload<{
+      include: typeof INCLUDE_COMPLETO;
+    }>,
   ) {
     const pagamentos = pedido.pagamentos ?? [];
     const valorRecebido = arredondarDinheiro(
@@ -1229,25 +1247,63 @@ export class PedidosService {
         .reduce((a, p) => a + Number(p.valor), 0),
     );
     const total = arredondarDinheiro(pedido.total);
+    const itemPago = (pedido.checklist ?? []).find(
+      (c) => c.tipo === TipoChecklistPedido.PAGAMENTO_RECEBIDO && c.aplicavel,
+    );
     return {
       ...pedido,
+      checklist: apresentarChecklistPedido(pedido.checklist ?? []),
       valorRecebido,
       valorAReceber: arredondarDinheiro(total - valorRecebido),
+      clientePagou: itemPago ? itemPago.concluido : true,
+      itemPagamentoId: itemPago?.id ?? null,
       pagamentos: pagamentos.map((p) => ({
         ...p,
         valor: Number(p.valor),
       })),
-      comissao: pedido.comissao
+      comissoes: (pedido.comissoes ?? []).map((c) => ({
+        ...c,
+        rtPercentual: Number(c.rtPercentual),
+        baseCalculo: Number(c.baseCalculo),
+        valorComissao: Number(c.valorComissao),
+      })),
+      /** Compat: primeira comissão (legado UI/testes). */
+      comissao: pedido.comissoes?.[0]
         ? {
-            ...pedido.comissao,
-            rtPercentual: Number(pedido.comissao.rtPercentual),
-            baseCalculo: Number(pedido.comissao.baseCalculo),
-            valorComissao: Number(pedido.comissao.valorComissao),
+            ...pedido.comissoes[0],
+            rtPercentual: Number(pedido.comissoes[0].rtPercentual),
+            baseCalculo: Number(pedido.comissoes[0].baseCalculo),
+            valorComissao: Number(pedido.comissoes[0].valorComissao),
           }
         : null,
     };
   }
-
+  private serializarPedidoLista(
+    pedido: Prisma.PedidoGetPayload<{
+      include: typeof INCLUDE_COMPLETO;
+    }> & {
+      oportunidade?: {
+        id: string;
+        codigo: string;
+        titulo: string;
+        responsavelId: string | null;
+        contato: {
+          id: string;
+          nome: string;
+        } | null;
+      } | null;
+    },
+  ) {
+    const base = this.serializarPedido(pedido);
+    const opp = pedido.oportunidade;
+    return {
+      ...base,
+      oportunidadeId: opp?.id ?? pedido.oportunidadeId,
+      negocioCodigo: opp?.codigo ?? null,
+      negocioTitulo: opp?.titulo ?? null,
+      clienteNome: opp?.contato?.nome ?? null,
+    };
+  }
   private async reservarNumero(tx: Tx, empresaId: string): Promise<string> {
     await tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtext(${`${empresaId}:pedido-numero`}))
@@ -1264,6 +1320,5 @@ export class PedidosService {
     return `PED-${String(max + 1).padStart(4, '0')}`;
   }
 }
-
 /** Reexport para testes unitários de modelos. */
 export { montarLinhasPagamento, arredondarDinheiro };

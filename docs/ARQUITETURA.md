@@ -9,10 +9,18 @@ Visão técnica do sistema: estrutura do monorepo, decisões de projeto, isolame
 ARCCO é um monorepo pnpm com três pacotes:
 
 - **`apps/web`** — SPA Vue 3 (Vite). Camada de apresentação e interação.
-- **`apps/api`** — API NestJS sobre Fastify, com Prisma/SQLite local. Regras de negócio, persistência e integrações.
+- **`apps/api`** — API NestJS sobre Fastify, com Prisma/PostgreSQL. Regras de negócio, persistência e integrações.
 - **`packages/contratos`** — Zod schemas, tipos e enums compartilhados entre back e front.
 
 A comunicação web ↔ API é REST/JSON sob o prefixo `/api`, com autenticação por cookies httpOnly.
+
+Todas as empresas usam o mesmo fluxo comercial: negócios → orçamentos → pedidos →
+pós-venda → documentos fiscais. O segmento só define categorias e campos iniciais.
+Não existe chave de versão por empresa. A disponibilidade depende dos módulos
+liberados pelo operador; as permissões da equipe distribuem acesso dentro desse teto.
+O bootstrap cria as mesmas etapas de pré-venda para todos os segmentos; o pós-venda
+é derivado dos pedidos. Configurações e funcionalidades não dependem de nomes de clientes.
+
 
 ---
 
@@ -31,6 +39,7 @@ src/
 │   ├── guards/             # AuthGuard, PerfilGuard
 │   ├── erros/              # Erros (fábrica), FiltroExcecaoGlobal
 │   ├── pipes/              # ZodValidationPipe
+│   ├── validacao/          # UuidParamPipe para identificadores de rota
 │   └── utils/              # telefone, distribuicao, funil, horario, rate-limit, campos-personalizados
 ├── database/               # PrismaModule, PrismaService
 ├── observabilidade/        # otel.ts
@@ -87,7 +96,7 @@ Fonte única de verdade dos contratos: enums (perfis, status, intenções), sche
 - **Monorepo pnpm com workspaces** — compartilha `@arcco/contratos` sem publicar em registry; um único `pnpm install`.
 - **Contratos compartilhados (Zod)** — os mesmos schemas validam a entrada na API e alimentam formulários/tipos no front, eliminando divergência de contrato.
 - **NestJS sobre Fastify** — organização modular (DI, guards, pipes) com o desempenho do Fastify; plugins de cookie, cors, helmet e multipart registrados no bootstrap.
-- **Prisma + SQLite local** — inicialização automática por migrations, arquivo persistente no dispositivo e modelos em português mapeados para tabelas `snake_case`.
+- **Prisma + PostgreSQL** — bancos separados para plataforma e operação comercial, com modelos em português mapeados para tabelas `snake_case`. Os IDs internos usam UUID nativo.
 - **Timeline orientada a eventos** — ações reais registram eventos imutáveis; o funil e a próxima ação são consequências do trabalho, não manutenção paralela.
 - **Multi-tenant por coluna `empresaId`** — simplicidade operacional (um banco, um schema) com isolamento aplicado na camada de serviço e reforçado por índices/uniques compostos.
 - **Autenticação stateless com cookies httpOnly** — access token curto + refresh token, com `versaoSessao` para invalidação.
@@ -100,7 +109,7 @@ Fonte única de verdade dos contratos: enums (perfis, status, intenções), sche
 
 ## Multiempresa (multi-tenant)
 
-- **Modelo:** toda tabela de negócio tem `empresaId` e relação `onDelete: Cascade` com `Empresa`. Apagar a empresa remove todos os seus dados.
+- **Modelo:** a plataforma guarda empresas e usuários; o banco operacional compartilhado guarda a operação. Não há chave estrangeira entre bancos: suspender uma empresa bloqueia o acesso e preserva seus dados. As relações internas do operacional mantêm suas políticas explícitas de exclusão.
 - **Isolamento:** o `empresaId` do usuário autenticado é resolvido pelo `AuthGuard` e injetado via `@EmpresaAtual()`. Os serviços **sempre** filtram por `empresaId`, e os índices/uniques são compostos com ele (ex.: `@@unique([empresaId, telefoneNormalizado])`, `@@unique([empresaId, codigo])`).
 - **Configuração por empresa:** o campo JSON `Empresa.configuracoes` guarda horário de atendimento, configurações do chatbot e `onboardingConcluido`.
 - **Bootstrap por segmento:** ao criar a empresa, um template (`templates-segmento.ts`) semeia funil, categorias e campos personalizados adequados ao segmento (iluminação, concreto, etc.).
@@ -126,7 +135,7 @@ Fonte única de verdade dos contratos: enums (perfis, status, intenções), sche
 - **Nota fiscal (Focus NFe):** cliente HTTP em `fiscal/focus-nfe.client.ts`; a decisão de emitir fica em `NotasFiscaisService`. Webhook público `POST /api/webhooks/focus-nfe`. Sem token, a emissão segue em mock local.
 - **IA (OpenAI):** provider por `AI_PROVIDER`. `rules` usa regex/palavras-chave (offline, determinístico); `openai` usa o SDK e o modelo `OPENAI_MODEL`. Apenas classificação de intenção. Ver [`CHATBOT.md`](CHATBOT.md).
 - **Armazenamento (Cloudflare R2):** por `STORAGE_PROVIDER`. `local` grava em `LOCAL_STORAGE_PATH` e serve pela API; `r2` usa AWS SDK S3 + presigner contra o endpoint R2.
-- **Observabilidade (OpenTelemetry):** iniciada em `main.ts` antes do bootstrap; exporta via OTLP quando `OTEL_EXPORTER_OTLP_ENDPOINT` está definido.
+- **Observabilidade (OpenTelemetry → Grafana):** iniciada em `main.ts` antes do bootstrap; exporta traces/métricas via OTLP (ex. Grafana Cloud) com `OTEL_EXPORTER_OTLP_ENDPOINT` + `OTEL_EXPORTER_OTLP_HEADERS`. Nada de telemetria no Postgres. `LogAuditoria` permanece no banco como auditoria de negócio.
 
 ---
 
@@ -156,13 +165,13 @@ Fonte única de verdade dos contratos: enums (perfis, status, intenções), sche
                                                     │
                                                     ▼
                                          ┌────────────────────┐
-                                         │  SQLite local       │
-                                         │  arcco.db           │
+                                         │  PostgreSQL         │
+                                         │ plataforma/operação │
                                          └────────────────────┘
 
                           OpenTelemetry  ──▶  coletor OTLP (opcional)
 ```
 
-Fluxo resumido: o cliente fala pelo WhatsApp → webhook chega na API → chatbot faz a triagem e cria oportunidades → ações geram eventos e atualizam o processo → tudo é persistido no SQLite local, isolado por `empresaId`.
+Fluxo resumido: o cliente fala pelo WhatsApp → webhook chega na API → chatbot faz a triagem e cria oportunidades → ações geram eventos e atualizam o processo → a operação é persistida no PostgreSQL e isolada por `empresaId`.
 
 Para o modelo de dados detalhado, veja [`BANCO_DE_DADOS.md`](BANCO_DE_DADOS.md).

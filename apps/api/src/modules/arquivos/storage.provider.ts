@@ -8,8 +8,8 @@ export interface ArquivoParaSalvar {
 
 export interface StorageProvider {
   readonly nome: string;
-  salvar(arquivo: ArquivoParaSalvar): Promise<{ caminho: string; url?: string }>;
-  obterUrl(caminho: string): Promise<string>;
+  salvar(arquivo: ArquivoParaSalvar): Promise<{ caminho: string }>;
+  obterUrl(caminho: string, arquivoId: string): Promise<string>;
   ler(caminho: string): Promise<Buffer>;
   remover(caminho: string): Promise<void>;
 }

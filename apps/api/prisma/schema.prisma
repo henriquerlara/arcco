@@ -23,20 +23,20 @@ enum TipoContato {
   OUTRO
 }
 
-/// ECOL-09a: PF/PJ. Nulo nos contatos legados e em empresas sem a flag.
+/// PF/PJ. Contatos antigos podem ter natureza ainda não preenchida.
 enum NaturezaPessoa {
   PF
   PJ
 }
 
-/// ECOL-10a: tipo de parceria. Nulo se não for parceiro / legado.
+/// tipo de parceria. Nulo se não for parceiro / legado.
 enum TipoParceiro {
   ARQUITETO_DESIGNER
   INSTALADOR_ELETRICISTA
   CONSTRUTORA
 }
 
-/// ECOL-11: origem do negócio (só ECOLUME). Nulo no legado OP-.
+/// Origem do negócio. Registros antigos podem não ter esta informação.
 enum OrigemNegocio {
   CLIENTE_DIRETO
   VIA_PARCEIRO
@@ -155,9 +155,9 @@ enum StatusOrcamento {
   ACEITO
   CANCELADO
   CONVERTIDO
-  /// ECOL-12 — orçamento enviado substituído por outro no mesmo negócio.
+  /// orçamento enviado substituído por outro no mesmo negócio.
   SUBSTITUIDO
-  /// ECOL-12 — recusado; somente leitura.
+  /// recusado; somente leitura.
   RECUSADO
 }
 
@@ -169,14 +169,14 @@ enum StatusNotaFiscal {
   CANCELADA
 }
 
-/// ECOL-16 — ciclo do pedido. Pagamentos/checklist/baixa entram na ECOL-17.
+/// ciclo do pedido. Pagamentos/checklist/baixa entram na .
 enum StatusPedido {
   CONFIRMADO
   FINALIZADO
   CANCELADO
 }
 
-/// ECOL-19 � coluna p�s-venda do pedido (CANCELADO/FINALIZADO usam StatusPedido).
+/// � coluna p�s-venda do pedido (CANCELADO/FINALIZADO usam StatusPedido).
 enum FaseKanbanPedido {
   PEDIDO_CONFIRMADO
   EM_SEPARACAO
@@ -206,11 +206,6 @@ enum StatusComissaoPedido {
 
 enum TipoChecklistPedido {
   PAGAMENTO_RECEBIDO
-  ITENS_COMPRADOS
-  MATERIAL_SEPARADO
-  NF_EMITIDA
-  ENTREGUE
-  COMISSAO_PAGA
 }
 
 enum TipoMovimentacaoEstoque {
@@ -219,28 +214,55 @@ enum TipoMovimentacaoEstoque {
   AJUSTE
 }
 
+enum StatusNotaEntrada {
+  PENDENTE
+  CONFERIDA
+}
+
+enum TipoEventoNotaFiscal {
+  CCE
+  EMAIL
+}
+
+enum StatusEventoNotaFiscal {
+  AUTORIZADO
+  REJEITADO
+  AGENDADO
+  ERRO
+}
+
+enum PeriodoDiaAtividade {
+  MANHA
+  TARDE
+}
+
+enum ConclusaoEntrega {
+  PARCIAL
+  FINAL
+}
+
 // ======================= MODELOS =======================
 
 model Contato {
-  id                  String      @id @default(uuid())
-  empresaId           String
+  id                  String          @id @default(uuid()) @db.Uuid
+  empresaId           String          @db.Uuid
   nome                String
   telefone            String
   telefoneNormalizado String
   email               String?
-  tipo                TipoContato @default(OUTRO)
+  tipo                TipoContato     @default(OUTRO)
   empresaNome         String?
   /// CPF ou CNPJ do destinatário fiscal (dígitos).
   documento           String?
   origem              String?
   observacoes         String?
-  responsavelId       String?
-  dadosPersonalizados Json        @default("{}")
-  /// ECOL-09a — nulo fora da flag / cadastros antigos.
+  responsavelId       String?         @db.Uuid
+  dadosPersonalizados Json            @default("{}")
+  /// Nulo nos cadastros antigos ainda não completados.
   natureza            NaturezaPessoa?
   nomeFantasia        String?
   inscricaoEstadual   String?
-  ieIsento            Boolean     @default(false)
+  ieIsento            Boolean         @default(false)
   cep                 String?
   logradouro          String?
   numero              String?
@@ -249,15 +271,15 @@ model Contato {
   cidade              String?
   uf                  String?
   /// Telefones adicionais: [{ numero, normalizado }].
-  telefonesExtras     Json        @default("[]")
+  telefonesExtras     Json            @default("[]")
   /// Contatos da PJ: [{ nome, cargo, telefone, email }].
-  pessoasEmpresa      Json        @default("[]")
-  /// Etiqueta de parceria (ECOL-09a/10a).
-  ehParceiro          Boolean     @default(false)
-  /// ECOL-10a — preenchidos com ehParceiro; preservados ao desmarcar.
+  pessoasEmpresa      Json            @default("[]")
+  /// Participação como parceiro comercial.
+  ehParceiro          Boolean         @default(false)
+  /// preenchidos com ehParceiro; preservados ao desmarcar.
   tipoParceiro        TipoParceiro?
   /// Percentual RT do parceiro (ex.: 10.50).
-  rtPadrao            Decimal?    @db.Decimal(7, 4)
+  rtPadrao            Decimal?        @db.Decimal(7, 4)
   chavePix            String?
   banco               String?
   agencia             String?
@@ -265,17 +287,17 @@ model Contato {
   titularNome         String?
   titularDocumento    String?
   observacoesParceria String?
-  criadoEm            DateTime    @default(now())
-  atualizadoEm        DateTime    @updatedAt
+  criadoEm            DateTime        @default(now())
+  atualizadoEm        DateTime        @updatedAt
 
-  oportunidades        Oportunidade[] @relation("ClienteOportunidade")
-  negociosComoParceiro Oportunidade[] @relation("ParceiroOportunidade")
-  atividades           Atividade[]
-  contatosObras        ContatoObra[]
-  conversas            Conversa[]
+  oportunidades         Oportunidade[] @relation("ClienteOportunidade")
+  negociosComoParceiro  Oportunidade[] @relation("ParceiroOportunidade")
+  negociosComoParceiro2 Oportunidade[] @relation("Parceiro2Oportunidade")
+  atividades            Atividade[]
+  contatosObras         ContatoObra[]
+  conversas             Conversa[]
 
   @@unique([empresaId, telefoneNormalizado])
-  @@index([empresaId])
   @@index([empresaId, nome])
   @@index([empresaId, documento])
   @@index([empresaId, natureza])
@@ -286,8 +308,8 @@ model Contato {
 }
 
 model Obra {
-  id                  String     @id @default(uuid())
-  empresaId           String
+  id                  String     @id @default(uuid()) @db.Uuid
+  empresaId           String     @db.Uuid
   nome                String
   identificacao       String?
   tipo                String?
@@ -307,16 +329,15 @@ model Obra {
   atividades    Atividade[]
   contatosObras ContatoObra[]
 
-  @@index([empresaId])
   @@index([empresaId, status])
   @@map("obras")
 }
 
 model ContatoObra {
-  id        String   @id @default(uuid())
-  empresaId String
-  contatoId String
-  obraId    String
+  id        String   @id @default(uuid()) @db.Uuid
+  empresaId String   @db.Uuid
+  contatoId String   @db.Uuid
+  obraId    String   @db.Uuid
   papel     String
   criadoEm  DateTime @default(now())
 
@@ -324,15 +345,14 @@ model ContatoObra {
   obra    Obra    @relation(fields: [obraId], references: [id], onDelete: Cascade)
 
   @@unique([empresaId, contatoId, obraId, papel])
-  @@index([empresaId])
   @@index([contatoId])
   @@index([obraId])
   @@map("contatos_obras")
 }
 
 model Categoria {
-  id           String   @id @default(uuid())
-  empresaId    String
+  id           String   @id @default(uuid()) @db.Uuid
+  empresaId    String   @db.Uuid
   nome         String
   descricao    String?
   ordem        Int      @default(0)
@@ -347,8 +367,8 @@ model Categoria {
 }
 
 model EtapaFunil {
-  id           String         @id @default(uuid())
-  empresaId    String
+  id           String         @id @default(uuid()) @db.Uuid
+  empresaId    String         @db.Uuid
   nome         String
   ordem        Int
   tipo         TipoEtapaFunil @default(ABERTA)
@@ -361,21 +381,20 @@ model EtapaFunil {
   oportunidades Oportunidade[]
 
   @@unique([empresaId, chaveSistema])
-  @@index([empresaId])
   @@index([empresaId, ordem])
   @@map("etapas_funil")
 }
 
 model Oportunidade {
-  id                  String                 @id @default(uuid())
-  empresaId           String
+  id                  String                 @id @default(uuid()) @db.Uuid
+  empresaId           String                 @db.Uuid
   codigo              String
   titulo              String
-  contatoId           String
-  obraId              String?
-  categoriaId         String?
-  etapaId             String
-  responsavelId       String?
+  contatoId           String                 @db.Uuid
+  obraId              String?                @db.Uuid
+  categoriaId         String?                @db.Uuid
+  etapaId             String                 @db.Uuid
+  responsavelId       String?                @db.Uuid
   descricao           String?
   origem              String?
   prioridade          PrioridadeOportunidade @default(MEDIA)
@@ -386,10 +405,13 @@ model Oportunidade {
   codigoOrcamento     String?
   motivoPerda         String?
   dadosPersonalizados Json                   @default("{}")
-  /// ECOL-11 — nulos no legado / sem flag.
+  /// Nulos quando a informação ainda não foi cadastrada.
   origemNegocio       OrigemNegocio?
-  parceiroId          String?
+  parceiroId          String?                @db.Uuid
   rtNegocio           Decimal?               @db.Decimal(7, 4)
+  /// Segundo parceiro opcional (mesmo negócio, RT própria).
+  parceiro2Id         String?                @db.Uuid
+  rtNegocio2          Decimal?               @db.Decimal(7, 4)
   obraCep             String?
   obraLogradouro      String?
   obraNumero          String?
@@ -401,10 +423,11 @@ model Oportunidade {
   criadoEm            DateTime               @default(now())
   atualizadoEm        DateTime               @updatedAt
 
-  contato    Contato    @relation("ClienteOportunidade", fields: [contatoId], references: [id], onDelete: Cascade)
-  parceiro   Contato?   @relation("ParceiroOportunidade", fields: [parceiroId], references: [id], onDelete: SetNull)
-  obra       Obra?      @relation(fields: [obraId], references: [id])
-  categoria  Categoria? @relation(fields: [categoriaId], references: [id])
+  contato         Contato                      @relation("ClienteOportunidade", fields: [contatoId], references: [id], onDelete: Cascade)
+  parceiro        Contato?                     @relation("ParceiroOportunidade", fields: [parceiroId], references: [id], onDelete: SetNull)
+  parceiro2       Contato?                     @relation("Parceiro2Oportunidade", fields: [parceiro2Id], references: [id], onDelete: SetNull)
+  obra            Obra?                        @relation(fields: [obraId], references: [id])
+  categoria       Categoria?                   @relation(fields: [categoriaId], references: [id])
   etapa           EtapaFunil                   @relation(fields: [etapaId], references: [id])
   atividades      Atividade[]
   historicoEtapas HistoricoEtapaOportunidade[]
@@ -414,25 +437,25 @@ model Oportunidade {
   notasFiscais    NotaFiscal[]
 
   @@unique([empresaId, codigo])
-  @@index([empresaId])
   @@index([empresaId, etapaId])
   @@index([empresaId, responsavelId])
   @@index([contatoId])
   @@index([parceiroId])
+  @@index([parceiro2Id])
   @@index([empresaId, origemNegocio])
   @@map("oportunidades")
 }
 
 model HistoricoEtapaOportunidade {
-  id                String               @id @default(uuid())
-  empresaId         String
-  oportunidadeId    String
-  etapaId           String
+  id                String               @id @default(uuid()) @db.Uuid
+  empresaId         String               @db.Uuid
+  oportunidadeId    String               @db.Uuid
+  etapaId           String               @db.Uuid
   etapaNome         String
-  etapaAnteriorId   String?
+  etapaAnteriorId   String?              @db.Uuid
   etapaAnteriorNome String?
   origem            OrigemHistoricoEtapa
-  usuarioId         String?
+  usuarioId         String?              @db.Uuid
   criadoEm          DateTime             @default(now())
 
   oportunidade Oportunidade @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
@@ -444,15 +467,15 @@ model HistoricoEtapaOportunidade {
 
 /// Fonte única da timeline. Eventos são imutáveis e derivados de ações reais do produto.
 model EventoOportunidade {
-  id             String   @id @default(uuid())
-  empresaId      String
-  oportunidadeId String
+  id             String   @id @default(uuid()) @db.Uuid
+  empresaId      String   @db.Uuid
+  oportunidadeId String   @db.Uuid
   tipo           String
   titulo         String
   descricao      String?
   origem         String   @default("SISTEMA")
   dados          Json     @default("{}")
-  usuarioId      String?
+  usuarioId      String?  @db.Uuid
   criadoEm       DateTime @default(now())
 
   oportunidade Oportunidade @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
@@ -463,23 +486,23 @@ model EventoOportunidade {
 }
 
 model Atividade {
-  id             String        @id @default(uuid())
-  empresaId      String
-  oportunidadeId String?
-  contatoId      String?
-  obraId         String?
-  /// ECOL-20 � v�nculo opcional a pedido (obrigat�rio se tipo ENTREGA).
-  pedidoId       String?
-  responsavelId  String
-  tipo           TipoAtividade
-  titulo         String
-  descricao      String?
-  vencimento     DateTime
-  /// ECOL-20 � compromisso de dia inteiro (sem hor�rio).
-  diaInteiro     Boolean       @default(false)
-  /// ECOL-20 � MANHA | TARDE quando sem hor�rio exato.
-  periodoDia     String?
-  local          String?
+  id                   String               @id @default(uuid()) @db.Uuid
+  empresaId            String               @db.Uuid
+  oportunidadeId       String?              @db.Uuid
+  contatoId            String?              @db.Uuid
+  obraId               String?              @db.Uuid
+  /// � v�nculo opcional a pedido (obrigat�rio se tipo ENTREGA).
+  pedidoId             String?              @db.Uuid
+  responsavelId        String               @db.Uuid
+  tipo                 TipoAtividade
+  titulo               String
+  descricao            String?
+  vencimento           DateTime
+  /// � compromisso de dia inteiro (sem hor�rio).
+  diaInteiro           Boolean              @default(false)
+  /// � MANHA | TARDE quando sem hor�rio exato.
+  periodoDia           PeriodoDiaAtividade?
+  local                String?
   entregaCep           String?
   entregaLogradouro    String?
   entregaNumero        String?
@@ -490,20 +513,19 @@ model Atividade {
   contatoLocalNome     String?
   contatoLocalTelefone String?
   /// PARCIAL | FINAL ap�s conclus�o de entrega.
-  conclusaoEntrega String?
-  resultadoConclusao String?
-  concluida      Boolean       @default(false)
-  concluidaEm    DateTime?
-  concluidaPorId String?
-  criadoEm       DateTime      @default(now())
-  atualizadoEm   DateTime      @updatedAt
+  conclusaoEntrega     ConclusaoEntrega?
+  resultadoConclusao   String?
+  concluida            Boolean              @default(false)
+  concluidaEm          DateTime?
+  concluidaPorId       String?              @db.Uuid
+  criadoEm             DateTime             @default(now())
+  atualizadoEm         DateTime             @updatedAt
 
   oportunidade Oportunidade? @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
   contato      Contato?      @relation(fields: [contatoId], references: [id], onDelete: Cascade)
   obra         Obra?         @relation(fields: [obraId], references: [id], onDelete: Cascade)
   pedido       Pedido?       @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
 
-  @@index([empresaId])
   @@index([empresaId, responsavelId])
   @@index([empresaId, concluida, vencimento])
   @@index([oportunidadeId])
@@ -513,22 +535,22 @@ model Atividade {
 }
 
 model ConexaoWhatsApp {
-  id                String                @id @default(uuid())
-  empresaId         String
-  nomeInstancia     String                @unique
-  provedor          ProvedorWhatsApp      @default(MOCK)
-  status            StatusConexaoWhatsApp @default(DESCONECTADO)
+  id               String                @id @default(uuid()) @db.Uuid
+  empresaId        String                @db.Uuid
+  nomeInstancia    String                @unique
+  provedor         ProvedorWhatsApp      @default(MOCK)
+  status           StatusConexaoWhatsApp @default(DESCONECTADO)
   /// cloud_api | coexistence
-  modoConexao       String?
-  wabaId            String?
-  phoneNumberId     String?
-  isTestConnection  Boolean               @default(false)
-  numero            String?
-  qrCode            String?
-  ultimoErro        String?
-  conectadoEm       DateTime?
-  criadoEm          DateTime              @default(now())
-  atualizadoEm      DateTime              @updatedAt
+  modoConexao      String?
+  wabaId           String?
+  phoneNumberId    String?
+  isTestConnection Boolean               @default(false)
+  numero           String?
+  qrCode           String?
+  ultimoErro       String?
+  conectadoEm      DateTime?
+  criadoEm         DateTime              @default(now())
+  atualizadoEm     DateTime              @updatedAt
 
   conversas Conversa[]
 
@@ -538,30 +560,29 @@ model ConexaoWhatsApp {
 }
 
 model Conversa {
-  id                   String          @id @default(uuid())
-  empresaId            String
-  conexaoId            String?
-  contatoId            String?
-  telefone             String
-  telefoneNormalizado  String
-  nomeContato          String?
-  status               StatusConversa  @default(BOT_ATENDENDO)
-  modo                 ModoAtendimento @default(BOT)
-  estadoBot            Json?
-  intencaoAtual        String?
-  atendenteId          String?
-  oportunidadeId       String?
-  naoLidas             Int             @default(0)
-  ultimaMensagemEm     DateTime?
+  id                    String          @id @default(uuid()) @db.Uuid
+  empresaId             String          @db.Uuid
+  conexaoId             String?         @db.Uuid
+  contatoId             String?         @db.Uuid
+  telefone              String
+  telefoneNormalizado   String
+  nomeContato           String?
+  status                StatusConversa  @default(BOT_ATENDENDO)
+  modo                  ModoAtendimento @default(BOT)
+  estadoBot             Json?
+  intencaoAtual         String?
+  atendenteId           String?         @db.Uuid
+  oportunidadeId        String?         @db.Uuid
+  naoLidas              Int             @default(0)
+  ultimaMensagemEm      DateTime?
   ultimaMensagemPreview String?
-  criadoEm             DateTime        @default(now())
-  atualizadoEm         DateTime        @updatedAt
+  criadoEm              DateTime        @default(now())
+  atualizadoEm          DateTime        @updatedAt
 
   conexao   ConexaoWhatsApp? @relation(fields: [conexaoId], references: [id])
   contato   Contato?         @relation(fields: [contatoId], references: [id])
   mensagens Mensagem[]
 
-  @@index([empresaId])
   @@index([empresaId, status])
   @@index([empresaId, telefoneNormalizado])
   @@index([empresaId, atualizadoEm])
@@ -569,17 +590,17 @@ model Conversa {
 }
 
 model Mensagem {
-  id             String          @id @default(uuid())
-  empresaId      String
-  conversaId     String
+  id             String          @id @default(uuid()) @db.Uuid
+  empresaId      String          @db.Uuid
+  conversaId     String          @db.Uuid
   idExterno      String?
   direcao        DirecaoMensagem
   tipo           TipoMensagem    @default(TEXTO)
   conteudo       String
   status         StatusMensagem  @default(ENVIADA)
   remetente      String?
-  autorUsuarioId String?
-  arquivoId      String?
+  autorUsuarioId String?         @db.Uuid
+  arquivoId      String?         @db.Uuid
   metadados      Json?
   criadoEm       DateTime        @default(now())
 
@@ -592,54 +613,44 @@ model Mensagem {
 }
 
 model Arquivo {
-  id                String   @id @default(uuid())
-  empresaId         String
-  nome              String
-  nomeArmazenamento String
-  tipoMime          String
-  tamanho           Int
-  provedor          String   @default("local")
-  caminho           String
-  url               String?
-  entidade          String?
-  entidadeId        String?
-  enviadoPorId      String?
-  criadoEm          DateTime @default(now())
+  id           String   @id @default(uuid()) @db.Uuid
+  empresaId    String   @db.Uuid
+  nome         String
+  tipoMime     String
+  tamanho      Int
+  provedor     String   @default("local")
+  caminho      String
+  entidade     String?
+  entidadeId   String?
+  enviadoPorId String?  @db.Uuid
+  criadoEm     DateTime @default(now())
 
-
-  @@index([empresaId])
   @@index([empresaId, entidade, entidadeId])
   @@map("arquivos")
 }
 
 model CampoPersonalizado {
-  id            String                     @id @default(uuid())
-  empresaId     String
-  entidade      EntidadeCampoPersonalizado
-  chave         String
-  rotulo        String
-  descricao     String?
-  tipo          TipoCampoPersonalizado
-  obrigatorio   Boolean                    @default(false)
-  opcoes        Json                       @default("[]")
-  ordem         Int                        @default(0)
-  ativo         Boolean                    @default(true)
-  usarNoChatbot Boolean                    @default(false)
-  textoPergunta String?
-  mostrarNoResumo Boolean                  @default(true)
-  permitirFiltro Boolean                   @default(false)
-  criadoEm      DateTime                   @default(now())
-  atualizadoEm  DateTime                   @updatedAt
-
+  id           String                     @id @default(uuid()) @db.Uuid
+  empresaId    String                     @db.Uuid
+  entidade     EntidadeCampoPersonalizado
+  chave        String
+  rotulo       String
+  descricao    String?
+  tipo         TipoCampoPersonalizado
+  obrigatorio  Boolean                    @default(false)
+  opcoes       Json                       @default("[]")
+  ordem        Int                        @default(0)
+  ativo        Boolean                    @default(true)
+  criadoEm     DateTime                   @default(now())
+  atualizadoEm DateTime                   @updatedAt
 
   @@unique([empresaId, entidade, chave])
-  @@index([empresaId, entidade])
   @@map("campos_personalizados")
 }
 
 model Fornecedor {
-  id           String   @id @default(uuid())
-  empresaId    String
+  id           String   @id @default(uuid()) @db.Uuid
+  empresaId    String   @db.Uuid
   nome         String
   nomeCurto    String?
   cnpj         String
@@ -661,21 +672,21 @@ model Fornecedor {
   @@map("fornecedores")
 }
 
-/// NF-e de compra importada (ECOL-07). Chave única por empresa.
+/// NF-e de compra importada (). Chave única por empresa.
 model NotaEntrada {
-  id            String   @id @default(uuid())
-  empresaId     String
-  fornecedorId  String
-  chaveAcesso   String
-  numero        String?
-  serie         String?
-  emitidoEm     DateTime?
-  valorTotal    Decimal  @db.Decimal(18, 4)
-  arquivoXmlId  String?
-  status        String   @default("CONFERIDA")
-  criadoPorId   String?
-  criadoEm      DateTime @default(now())
-  atualizadoEm  DateTime @updatedAt
+  id           String            @id @default(uuid()) @db.Uuid
+  empresaId    String            @db.Uuid
+  fornecedorId String            @db.Uuid
+  chaveAcesso  String
+  numero       String?
+  serie        String?
+  emitidoEm    DateTime?
+  valorTotal   Decimal           @db.Decimal(18, 4)
+  arquivoXmlId String?           @db.Uuid
+  status       StatusNotaEntrada @default(CONFERIDA)
+  criadoPorId  String?           @db.Uuid
+  criadoEm     DateTime          @default(now())
+  atualizadoEm DateTime          @updatedAt
 
   fornecedor Fornecedor        @relation(fields: [fornecedorId], references: [id], onDelete: Restrict)
   itens      ItemNotaEntrada[]
@@ -687,11 +698,11 @@ model NotaEntrada {
 }
 
 model ItemNotaEntrada {
-  id               String  @id @default(uuid())
-  empresaId        String
-  notaEntradaId    String
+  id               String  @id @default(uuid()) @db.Uuid
+  empresaId        String  @db.Uuid
+  notaEntradaId    String  @db.Uuid
   /// Nulo enquanto a nota está PENDENTE e o item ainda não foi decidido/vinculado.
-  produtoId        String?
+  produtoId        String? @db.Uuid
   numeroItem       Int
   codigoFornecedor String?
   descricao        String?
@@ -714,128 +725,124 @@ model ItemNotaEntrada {
 }
 
 model Produto {
-  id              String   @id @default(uuid())
-  empresaId       String
-  sku             String?
-  nome            String
-  descricao       String?
-  unidade         String   @default("un")
+  id                 String   @id @default(uuid()) @db.Uuid
+  empresaId          String   @db.Uuid
+  sku                String?
+  nome               String
+  descricao          String?
+  unidade            String   @default("un")
   /// NCM (8 dígitos) para emissão de NF-e.
-  ncm             String?
-  precoVenda      Float    @default(0)
-  estoqueAtual    Float    @default(0)
-  estoqueMinimo   Float    @default(0)
-  controlaEstoque Boolean  @default(true)
-  ativo           Boolean  @default(true)
-  /// Identidade estável por empresa. Nulo até a geração da personalização. Não é o SKU.
-  codigoInterno   String?
-  nomeFiscal      String?
+  ncm                String?
+  precoVenda         Float    @default(0)
+  estoqueAtual       Float    @default(0)
+  estoqueMinimo      Float    @default(0)
+  controlaEstoque    Boolean  @default(true)
+  ativo              Boolean  @default(true)
+  /// Identidade estável por empresa. Gerado automaticamente. Não é o SKU.
+  codigoInterno      String?
+  nomeFiscal         String?
   descricaoComercial String?
   /// Código do item no catálogo do fornecedor (texto). Permanece além do vínculo opcional.
-  codigoFornecedor String?
-  /// Preparação ECOL-07. Nulo nos produtos atuais; não obrigatório.
-  fornecedorId    String?
-  ean             String?
-  cest            String?
-  origemFiscal    String?
-  /// IPI e margem: estrutura da ECOL-04a. Sem fórmula nesta tarefa.
-  ipi             Float?
-  margem          Float?
-  /// Custo médio e último preço: DECIMAL(18,4) — quatro casas internas (ECOL-05 / 7.7).
-  custoMedio      Decimal? @db.Decimal(18, 4)
-  ultimoPreco     Decimal? @db.Decimal(18, 4)
-  /// Reservado à P5. Não entra em conta.
-  fatorConversao  Float?
-  criadoEm        DateTime @default(now())
-  atualizadoEm    DateTime @updatedAt
+  codigoFornecedor   String?
+  /// Vínculo opcional ao fornecedor.
+  fornecedorId       String?  @db.Uuid
+  ean                String?
+  cest               String?
+  origemFiscal       String?
+  /// IPI e multiplicador usados na formação de preço.
+  ipi                Float?
+  margem             Float?
+  /// Custo médio e último preço: DECIMAL(18,4) — quatro casas internas (/ 7.7).
+  custoMedio         Decimal? @db.Decimal(18, 4)
+  ultimoPreco        Decimal? @db.Decimal(18, 4)
+  criadoEm           DateTime @default(now())
+  atualizadoEm       DateTime @updatedAt
 
-  fornecedor       Fornecedor?       @relation(fields: [fornecedorId], references: [id], onDelete: SetNull)
+  fornecedor       Fornecedor?           @relation(fields: [fornecedorId], references: [id], onDelete: SetNull)
   itensOrcamento   ItemOrcamento[]
   itensPedido      ItemPedido[]
   movimentacoes    MovimentacaoEstoque[]
   itensNotaEntrada ItemNotaEntrada[]
 
-  @@index([empresaId])
-  @@index([empresaId, ativo])
-  @@index([fornecedorId])
   @@unique([empresaId, sku])
   @@unique([empresaId, codigoInterno])
+  @@index([empresaId, ativo])
+  @@index([fornecedorId])
   @@map("produtos")
 }
 
 model Orcamento {
-  id                String          @id @default(uuid())
-  empresaId         String
-  oportunidadeId    String
-  numero            String
-  versao            Int             @default(1)
-  status            StatusOrcamento @default(RASCUNHO)
-  vigente           Boolean         @default(false)
-  observacoes       String?
-  descontoValor     Float           @default(0)
-  /// ECOL-13 — desconto geral em R$ ou % (sem dupla aplicação).
-  descontoTipo      TipoDescontoOrcamento @default(VALOR)
+  id                 String                @id @default(uuid()) @db.Uuid
+  empresaId          String                @db.Uuid
+  oportunidadeId     String                @db.Uuid
+  numero             String
+  versao             Int                   @default(1)
+  status             StatusOrcamento       @default(RASCUNHO)
+  vigente            Boolean               @default(false)
+  observacoes        String?
+  descontoValor      Float                 @default(0)
+  /// desconto geral em R$ ou % (sem dupla aplicação).
+  descontoTipo       TipoDescontoOrcamento @default(VALOR)
   descontoPercentual Float?
-  subtotal          Float           @default(0)
-  total             Float           @default(0)
-  validadeEm        DateTime?
-  arquivoId         String?
-  enviadoEm         DateTime?
-  aceitoEm          DateTime?
-  convertidoEm      DateTime?
-  criadoPorId       String?
-  /// ECOL-12 — orçamento de origem da duplicação (“Baseado em”).
-  orcamentoOrigemId String?
-  criadoEm          DateTime        @default(now())
-  atualizadoEm      DateTime        @updatedAt
+  subtotal           Float                 @default(0)
+  total              Float                 @default(0)
+  validadeEm         DateTime?
+  arquivoId          String?               @db.Uuid
+  enviadoEm          DateTime?
+  aceitoEm           DateTime?
+  convertidoEm       DateTime?
+  criadoPorId        String?               @db.Uuid
+  /// orçamento de origem da duplicação (“Baseado em”).
+  orcamentoOrigemId  String?               @db.Uuid
+  criadoEm           DateTime              @default(now())
+  atualizadoEm       DateTime              @updatedAt
 
   oportunidade    Oportunidade    @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
   orcamentoOrigem Orcamento?      @relation("OrcamentoBaseadoEm", fields: [orcamentoOrigemId], references: [id], onDelete: SetNull)
   derivados       Orcamento[]     @relation("OrcamentoBaseadoEm")
   itens           ItemOrcamento[]
-  /// ECOL-16 — no máximo um pedido por orçamento (unique em Pedido.orcamentoId).
+  /// no máximo um pedido por orçamento (unique em Pedido.orcamentoId).
   pedido          Pedido?
   notasFiscais    NotaFiscal[]
 
   @@unique([empresaId, numero])
-  @@index([empresaId])
   @@index([oportunidadeId, versao])
   @@index([oportunidadeId, vigente])
   @@index([orcamentoOrigemId])
   @@map("orcamentos")
 }
 
-/// ECOL-16 — pedido comercial. Conversão operacional completa (estoque, pagamentos,
-/// comissão, checklist, status CONVERTIDO do orçamento) fica na ECOL-17.
+/// pedido comercial. Conversão operacional completa (estoque, pagamentos,
+/// comissão, checklist, status CONVERTIDO do orçamento) fica na .
 model Pedido {
-  id                 String               @id @default(uuid())
-  empresaId          String
-  oportunidadeId     String
-  orcamentoId        String               @unique
+  id                 String                @id @default(uuid()) @db.Uuid
+  empresaId          String                @db.Uuid
+  oportunidadeId     String                @db.Uuid
+  orcamentoId        String                @unique @db.Uuid
   numero             String
-  status             StatusPedido         @default(CONFIRMADO)
+  status             StatusPedido          @default(CONFIRMADO)
   observacoes        String?
-  descontoValor      Float                @default(0)
+  descontoValor      Float                 @default(0)
   descontoTipo       TipoDescontoOrcamento @default(VALOR)
   descontoPercentual Float?
-  subtotal           Float                @default(0)
-  total              Float                @default(0)
-  criadoPorId        String?
+  subtotal           Float                 @default(0)
+  total              Float                 @default(0)
+  criadoPorId        String?               @db.Uuid
   canceladoEm        DateTime?
-  canceladoPorId     String?
+  canceladoPorId     String?               @db.Uuid
   motivoCancelamento String?
-  /// ECOL-19 � coluna Kanban enquanto CONFIRMADO.
+  /// � coluna Kanban enquanto CONFIRMADO.
   faseKanban         FaseKanbanPedido      @default(PEDIDO_CONFIRMADO)
   finalizadoEm       DateTime?
-  criadoEm           DateTime             @default(now())
-  atualizadoEm       DateTime             @updatedAt
+  criadoEm           DateTime              @default(now())
+  atualizadoEm       DateTime              @updatedAt
 
-  oportunidade Oportunidade @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
-  orcamento    Orcamento    @relation(fields: [orcamentoId], references: [id], onDelete: Restrict)
-  itens        ItemPedido[]
-  pagamentos   PagamentoPedido[]
-  comissao     ComissaoPedido?
-  checklist    ChecklistItemPedido[]
+  oportunidade   Oportunidade          @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
+  orcamento      Orcamento             @relation(fields: [orcamentoId], references: [id], onDelete: Restrict)
+  itens          ItemPedido[]
+  pagamentos     PagamentoPedido[]
+  comissoes      ComissaoPedido[]
+  checklist      ChecklistItemPedido[]
   itensSeparacao ItemSeparacaoPedido[]
   itensCompra    ItemCompraPedido[]
   historicoFases HistoricoFasePedido[]
@@ -843,15 +850,14 @@ model Pedido {
   notasFiscais   NotaFiscal[]
 
   @@unique([empresaId, numero])
-  @@index([empresaId])
   @@index([oportunidadeId])
   @@map("pedidos")
 }
 
 model ItemPedido {
-  id            String  @id @default(uuid())
-  pedidoId      String
-  produtoId     String?
+  id            String  @id @default(uuid()) @db.Uuid
+  pedidoId      String  @db.Uuid
+  produtoId     String? @db.Uuid
   nome          String
   unidade       String  @default("un")
   quantidade    Float
@@ -861,8 +867,8 @@ model ItemPedido {
   ordem         Int     @default(0)
   codigoInterno String?
 
-  pedido  Pedido   @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
-  produto Produto? @relation(fields: [produtoId], references: [id], onDelete: SetNull)
+  pedido    Pedido           @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  produto   Produto?         @relation(fields: [produtoId], references: [id], onDelete: SetNull)
   itensNota ItemNotaFiscal[]
 
   @@index([pedidoId])
@@ -870,15 +876,15 @@ model ItemPedido {
   @@map("itens_pedido")
 }
 
-/// ECOL-19 � movimento manual/autom�tico do card de pedido.
+/// � movimento manual/autom�tico do card de pedido.
 model HistoricoFasePedido {
-  id           String   @id @default(uuid())
-  empresaId    String
-  pedidoId     String
+  id           String   @id @default(uuid()) @db.Uuid
+  empresaId    String   @db.Uuid
+  pedidoId     String   @db.Uuid
   faseAnterior String?
   faseNova     String
   origem       String
-  usuarioId    String?
+  usuarioId    String?  @db.Uuid
   motivo       String?
   criadoEm     DateTime @default(now())
 
@@ -889,11 +895,11 @@ model HistoricoFasePedido {
   @@map("historico_fase_pedido")
 }
 
-/// ECOL-17 — linha de pagamento do pedido (§11.4).
+/// linha de pagamento do pedido (§11.4).
 model PagamentoPedido {
-  id           String                @id @default(uuid())
-  empresaId    String
-  pedidoId     String
+  id           String                @id @default(uuid()) @db.Uuid
+  empresaId    String                @db.Uuid
+  pedidoId     String                @db.Uuid
   modelo       ModeloPagamentoPedido
   forma        String
   valor        Decimal               @db.Decimal(18, 4)
@@ -911,57 +917,54 @@ model PagamentoPedido {
   @@map("pagamentos_pedido")
 }
 
-/// ECOL-17 — comissão do parceiro (§9.3). Base padrão = total do pedido (P1 / 16.4).
+/// comissão do parceiro (§9.3). Base padrão = total do pedido (P1 / 16.4).
+/// Um pedido pode ter até uma comissão por parceiro (negócio com 1 ou 2 parceiros).
 model ComissaoPedido {
-  id            String              @id @default(uuid())
-  empresaId     String
-  pedidoId      String              @unique
-  parceiroId    String
-  rtPercentual  Decimal             @db.Decimal(7, 4)
-  baseCalculo   Decimal             @db.Decimal(18, 4)
-  valorComissao Decimal             @db.Decimal(18, 4)
-  status        StatusComissaoPedido @default(A_PAGAR)
-  pagoEm        DateTime?
+  id             String               @id @default(uuid()) @db.Uuid
+  empresaId      String               @db.Uuid
+  pedidoId       String               @db.Uuid
+  parceiroId     String               @db.Uuid
+  rtPercentual   Decimal              @db.Decimal(7, 4)
+  baseCalculo    Decimal              @db.Decimal(18, 4)
+  valorComissao  Decimal              @db.Decimal(18, 4)
+  status         StatusComissaoPedido @default(A_PAGAR)
+  pagoEm         DateTime?
   formaPagamento String?
-  criadoEm      DateTime            @default(now())
-  atualizadoEm  DateTime            @updatedAt
+  criadoEm       DateTime             @default(now())
+  atualizadoEm   DateTime             @updatedAt
 
   pedido Pedido @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
 
+  @@unique([pedidoId, parceiroId])
   @@index([empresaId])
   @@index([parceiroId])
   @@map("comissoes_pedido")
 }
 
 model ChecklistItemPedido {
-  id          String              @id @default(uuid())
-  empresaId   String
-  pedidoId    String
-  tipo        TipoChecklistPedido
-  rotulo      String
-  /// Se false, não entra no critério de 100% (ex.: NF futura, comissão sem parceiro).
-  aplicavel   Boolean             @default(true)
-  /// Manual vs ganchos futuros (NF/Agenda/comissão).
-  automatico  Boolean             @default(false)
-  concluido   Boolean             @default(false)
-  concluidoEm DateTime?
-  usuarioId   String?
-  ordem       Int                 @default(0)
-  criadoEm    DateTime            @default(now())
-  atualizadoEm DateTime           @updatedAt
+  id           String              @id @default(uuid()) @db.Uuid
+  empresaId    String              @db.Uuid
+  pedidoId     String              @db.Uuid
+  tipo         TipoChecklistPedido
+  /// Confirmação manual de que o cliente pagou. Fase, nota e comissão não passam por aqui.
+  aplicavel    Boolean             @default(true)
+  concluido    Boolean             @default(false)
+  concluidoEm  DateTime?
+  usuarioId    String?             @db.Uuid
+  criadoEm     DateTime            @default(now())
+  atualizadoEm DateTime            @updatedAt
 
   pedido Pedido @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
 
   @@unique([pedidoId, tipo])
   @@index([empresaId])
-  @@index([pedidoId])
   @@map("checklist_itens_pedido")
 }
 
 model ItemSeparacaoPedido {
-  id         String @id @default(uuid())
-  pedidoId   String
-  produtoId  String
+  id         String @id @default(uuid()) @db.Uuid
+  pedidoId   String @db.Uuid
+  produtoId  String @db.Uuid
   nome       String
   quantidade Float
   ordem      Int    @default(0)
@@ -973,9 +976,9 @@ model ItemSeparacaoPedido {
 }
 
 model ItemCompraPedido {
-  id              String @id @default(uuid())
-  pedidoId        String
-  produtoId       String
+  id              String @id @default(uuid()) @db.Uuid
+  pedidoId        String @db.Uuid
+  produtoId       String @db.Uuid
   nome            String
   quantidadeFalta Float
   ordem           Int    @default(0)
@@ -986,7 +989,7 @@ model ItemCompraPedido {
   @@map("itens_compra_pedido")
 }
 
-/// ECOL-13 — origem do custoBase na linha (snapshot; não segue alteração do produto).
+/// origem do custoBase na linha (snapshot; não segue alteração do produto).
 enum BaseCustoItemOrcamento {
   ULTIMO_PRECO
   CUSTO_MEDIO
@@ -999,25 +1002,25 @@ enum TipoDescontoOrcamento {
 }
 
 model ItemOrcamento {
-  id             String                 @id @default(uuid())
-  orcamentoId    String
-  produtoId      String?
-  nome           String
-  unidade        String                 @default("un")
-  quantidade     Float
-  precoUnitario  Float
-  desconto       Float                  @default(0)
-  totalLinha     Float
-  ordem          Int                    @default(0)
-  /// ECOL-13 — snapshot da linha (não altera o produto).
-  codigoInterno  String?
-  baseCusto      BaseCustoItemOrcamento?
-  custoBase      Decimal?               @db.Decimal(18, 4)
-  ipiPercentual  Decimal?               @db.Decimal(7, 4)
-  stPercentual   Decimal?               @db.Decimal(7, 4)
-  margem         Decimal?               @db.Decimal(18, 4)
-  precoManual    Boolean                @default(false)
-  margemEfetiva  Decimal?               @db.Decimal(18, 4)
+  id            String                  @id @default(uuid()) @db.Uuid
+  orcamentoId   String                  @db.Uuid
+  produtoId     String?                 @db.Uuid
+  nome          String
+  unidade       String                  @default("un")
+  quantidade    Float
+  precoUnitario Float
+  desconto      Float                   @default(0)
+  totalLinha    Float
+  ordem         Int                     @default(0)
+  /// snapshot da linha (não altera o produto).
+  codigoInterno String?
+  baseCusto     BaseCustoItemOrcamento?
+  custoBase     Decimal?                @db.Decimal(18, 4)
+  ipiPercentual Decimal?                @db.Decimal(7, 4)
+  stPercentual  Decimal?                @db.Decimal(7, 4)
+  margem        Decimal?                @db.Decimal(18, 4)
+  precoManual   Boolean                 @default(false)
+  margemEfetiva Decimal?                @db.Decimal(18, 4)
 
   orcamento Orcamento @relation(fields: [orcamentoId], references: [id], onDelete: Cascade)
   produto   Produto?  @relation(fields: [produtoId], references: [id], onDelete: SetNull)
@@ -1028,22 +1031,22 @@ model ItemOrcamento {
 }
 
 model MovimentacaoEstoque {
-  id             String                  @id @default(uuid())
-  empresaId      String
-  produtoId      String
-  tipo           TipoMovimentacaoEstoque
-  quantidade     Float
-  saldoApos      Float
-  orcamentoId    String?
-  oportunidadeId String?
-  /// ECOL-17 � origem da baixa pelo pedido.
-  pedidoId       String?
-  observacao     String?
-  usuarioId      String?
+  id                 String                  @id @default(uuid()) @db.Uuid
+  empresaId          String                  @db.Uuid
+  produtoId          String                  @db.Uuid
+  tipo               TipoMovimentacaoEstoque
+  quantidade         Float
+  saldoApos          Float
+  orcamentoId        String?                 @db.Uuid
+  oportunidadeId     String?                 @db.Uuid
+  /// � origem da baixa pelo pedido.
+  pedidoId           String?                 @db.Uuid
+  observacao         String?
+  usuarioId          String?                 @db.Uuid
   /// Preenchidos pelas tarefas de ajuste e custo. Nulos no histórico já gravado.
-  motivo         String?
-  precoUnitarioCusto Decimal? @db.Decimal(18, 4)
-  criadoEm       DateTime                @default(now())
+  motivo             String?
+  precoUnitarioCusto Decimal?                @db.Decimal(18, 4)
+  criadoEm           DateTime                @default(now())
 
   produto Produto @relation(fields: [produtoId], references: [id], onDelete: Cascade)
 
@@ -1055,61 +1058,60 @@ model MovimentacaoEstoque {
 }
 
 model NotaFiscal {
-  id              String          @id @default(uuid())
-  empresaId       String
-  orcamentoId     String
-  oportunidadeId  String
-  /// ECOL-24 — vínculo ao pedido (emissão Ecolume). Legado pode ficar nulo.
-  pedidoId        String?
-  status          StatusNotaFiscal @default(RASCUNHO)
-  chaveAcesso     String?
-  numero          String?
-  serie           String?
-  protocolo       String?
-  mensagemErro    String?
-  idExternoFocus  String?
-  refFocus        String?
-  arquivoXmlId    String?
-  arquivoPdfId    String?
-  payloadEnvio    Json?
-  respostaFocus   Json?
-  autorizadoEm    DateTime?
-  criadoPorId     String?
-  criadoEm        DateTime        @default(now())
-  atualizadoEm    DateTime        @updatedAt
+  id             String           @id @default(uuid()) @db.Uuid
+  empresaId      String           @db.Uuid
+  orcamentoId    String           @db.Uuid
+  oportunidadeId String           @db.Uuid
+  /// vínculo ao pedido (emissão Comercial). Legado pode ficar nulo.
+  pedidoId       String?          @db.Uuid
+  status         StatusNotaFiscal @default(RASCUNHO)
+  chaveAcesso    String?
+  numero         String?
+  serie          String?
+  protocolo      String?
+  mensagemErro   String?
+  idExternoFocus String?
+  refFocus       String?
+  arquivoXmlId   String?          @db.Uuid
+  arquivoPdfId   String?          @db.Uuid
+  payloadEnvio   Json?
+  respostaFocus  Json?
+  autorizadoEm   DateTime?
+  criadoPorId    String?          @db.Uuid
+  criadoEm       DateTime         @default(now())
+  atualizadoEm   DateTime         @updatedAt
 
-  orcamento    Orcamento    @relation(fields: [orcamentoId], references: [id], onDelete: Cascade)
-  oportunidade Oportunidade @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
-  pedido       Pedido?      @relation(fields: [pedidoId], references: [id], onDelete: SetNull)
+  orcamento    Orcamento          @relation(fields: [orcamentoId], references: [id], onDelete: Cascade)
+  oportunidade Oportunidade       @relation(fields: [oportunidadeId], references: [id], onDelete: Cascade)
+  pedido       Pedido?            @relation(fields: [pedidoId], references: [id], onDelete: SetNull)
   itens        ItemNotaFiscal[]
   eventos      EventoNotaFiscal[]
 
-  @@index([empresaId])
+  @@unique([empresaId, refFocus])
   @@index([orcamentoId])
   @@index([oportunidadeId])
   @@index([pedidoId])
   @@index([empresaId, status])
-  @@unique([empresaId, refFocus])
   @@map("notas_fiscais")
 }
 
-/// ECOL-28b — evento fiscal da NF-e: CC-e (CCE) ou envio de e-mail DANFE/XML (EMAIL).
+/// evento fiscal da NF-e: CC-e (CCE) ou envio de e-mail DANFE/XML (EMAIL).
 model EventoNotaFiscal {
-  id              String   @id @default(uuid())
-  empresaId       String
-  notaFiscalId    String
+  id              String                 @id @default(uuid()) @db.Uuid
+  empresaId       String                 @db.Uuid
+  notaFiscalId    String                 @db.Uuid
   /// CCE | EMAIL
-  tipo            String
+  tipo            TipoEventoNotaFiscal
   /// AUTORIZADO | REJEITADO | AGENDADO | ERRO
-  status          String
+  status          StatusEventoNotaFiscal
   numeroSequencia Int?
   texto           String?
-  emails          String[] @default([])
+  emails          String[]               @default([])
   protocolo       String?
   respostaFocus   Json?
-  mock            Boolean  @default(false)
-  criadoPorId     String?
-  criadoEm        DateTime @default(now())
+  mock            Boolean                @default(false)
+  criadoPorId     String?                @db.Uuid
+  criadoEm        DateTime               @default(now())
 
   nota NotaFiscal @relation(fields: [notaFiscalId], references: [id], onDelete: Cascade)
 
@@ -1117,13 +1119,13 @@ model EventoNotaFiscal {
   @@map("eventos_nota_fiscal")
 }
 
-/// ECOL-24 — linha faturada (snapshot); quantidade controla parcial/total.
+/// linha faturada (snapshot); quantidade controla parcial/total.
 model ItemNotaFiscal {
-  id            String  @id @default(uuid())
-  empresaId     String
-  notaFiscalId  String
-  itemPedidoId  String?
-  produtoId     String?
+  id            String  @id @default(uuid()) @db.Uuid
+  empresaId     String  @db.Uuid
+  notaFiscalId  String  @db.Uuid
+  itemPedidoId  String? @db.Uuid
+  produtoId     String? @db.Uuid
   codigoInterno String?
   descricao     String
   ncm           String?
@@ -1135,7 +1137,7 @@ model ItemNotaFiscal {
   valorTotal    Decimal @db.Decimal(18, 4)
   ordem         Int     @default(0)
 
-  nota       NotaFiscal @relation(fields: [notaFiscalId], references: [id], onDelete: Cascade)
+  nota       NotaFiscal  @relation(fields: [notaFiscalId], references: [id], onDelete: Cascade)
   itemPedido ItemPedido? @relation(fields: [itemPedidoId], references: [id], onDelete: SetNull)
 
   @@index([notaFiscalId])
@@ -1146,9 +1148,9 @@ model ItemNotaFiscal {
 
 /// Trilha da seção 16.3. Sem atualizadoEm: o registro não é editável pela aplicação.
 model LogAuditoria {
-  id         String   @id @default(uuid())
-  empresaId  String
-  usuarioId  String?
+  id         String   @id @default(uuid()) @db.Uuid
+  empresaId  String   @db.Uuid
+  usuarioId  String?  @db.Uuid
   tipo       String
   entidade   String
   entidadeId String

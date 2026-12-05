@@ -1,40 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import {
-  ChaveEtapaSistema,
-  NaturezaPessoa,
-  TipoContato,
-  TipoParceiro,
-} from '@arcco/contratos';
+import { ChaveEtapaSistema, NaturezaPessoa, TipoContato, TipoParceiro } from '@arcco/contratos';
 import { PrismaClient as PlatformClient } from '../../database/generated/platform';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
 import { ContatosService } from './contatos.service';
 import type { CamposPersonalizadosService } from '../campos-personalizados/campos-personalizados.service';
-
 const ATIVO =
-  process.env.ECOL_CONTATO === '1' ||
-  process.env.ECOL_PRODUTO === '1' ||
-  process.env.ECOL_FICHA === '1';
+  process.env.TESTE_CONTATO === '1' ||
+  process.env.TESTE_PRODUTO === '1' ||
+  process.env.TESTE_FICHA === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
-describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
+describe.skipIf(!ATIVO)('ficha do cliente e comissões', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const campos = {
     validarPara: async (_e: string, _ent: unknown, dados: unknown) => dados ?? {},
   } as unknown as CamposPersonalizadosService;
-  const contatos = new ContatosService(
-    operacional as never,
-    platform as never,
-    campos,
-    permissoes,
-  );
-
+  const contatos = new ContatosService(operacional as never, platform as never, campos, permissoes);
   let empresaA = '';
   let empresaB = '';
   let c1 = '';
@@ -47,11 +34,9 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
   let neg5 = '';
   let negC2 = '';
   const ped: Record<string, string> = {};
-
   const proprietario = () => ({ id: randomUUID(), empresaId: empresaA, perfil: 'PROPRIETARIO' });
-  // Sem concessões gravadas: GESTOR não recebe nenhuma chave financeira.
-  const gestorSemChaves = () => ({ id: randomUUID(), empresaId: empresaA, perfil: 'GESTOR' });
-
+  let gestorId = '';
+  const gestorSemChaves = () => ({ id: gestorId, empresaId: empresaA, perfil: 'GESTOR' });
   let seq = 0;
   async function negocio(opts: {
     empresaId: string;
@@ -73,7 +58,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       },
     });
   }
-
   async function pedido(opts: {
     empresaId: string;
     oportunidadeId: string;
@@ -109,7 +93,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     ped[opts.chave] = criado.id;
     return criado;
   }
-
   async function comissao(opts: {
     empresaId: string;
     pedidoId: string;
@@ -130,28 +113,55 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       },
     });
   }
-
   beforeAll(async () => {
     const a = await platform.empresa.create({
       data: {
         nome: `FICHA ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const b = await platform.empresa.create({
       data: {
         nome: `FICHA-B ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     empresas.push(a.id, b.id);
     empresaA = a.id;
     empresaB = b.id;
-
+    const gestor = await platform.usuario.create({
+      data: {
+        empresaId: empresaA,
+        nome: 'Gestor com acesso somente a negócios',
+        email: `gestor-ficha-${sufixo}@teste.local`,
+        senhaHash: 'x',
+        perfil: 'GESTOR',
+        concessoes: { create: { empresaId: empresaA, chave: 'ABA_NEGOCIOS' } },
+      },
+    });
+    gestorId = gestor.id;
     const novo = (empresaId: string, telefone: string, nome: string) =>
       contatos.criar(empresaId, {
         nome: `${nome} ${sufixo}`,
@@ -175,7 +185,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     });
     parceiro = p.id;
     const cB = await novo(empresaB, '11981110001', 'Cliente B');
-
     const etapaNovo = await operacional.etapaFunil.create({
       data: {
         empresaId: empresaA,
@@ -201,9 +210,7 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
         chaveSistema: ChaveEtapaSistema.NOVO_CONTATO,
       },
     });
-
     const d = (s: string) => new Date(s);
-
     // Cliente 1: dois negócios, dois pedidos válidos + um cancelado
     neg1 = (
       await negocio({
@@ -251,12 +258,10 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       data: {
         empresaId: empresaA,
         pedidoId: p1.id,
-        tipo: 'ENTREGUE',
-        rotulo: 'Entregue',
+        tipo: 'PAGAMENTO_RECEBIDO',
         concluido: true,
       },
     });
-
     // Parceiro: pedido pago em outubro, negócio aberto sem pedido, pedido cancelado
     neg4 = (
       await negocio({
@@ -301,7 +306,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       status: 'CANCELADO',
       criadoEm: d('2026-10-02T12:00:00Z'),
     });
-
     await comissao({
       empresaId: empresaA,
       pedidoId: p1.id,
@@ -326,14 +330,12 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       valor: 90,
       status: 'CANCELADA',
     });
-
     // Anexos: um do cliente 1, um de outro cliente, um "forjado" em outra empresa
     const arquivo = (empresaId: string, nome: string, entidadeId: string) =>
       operacional.arquivo.create({
         data: {
           empresaId,
           nome,
-          nomeArmazenamento: `${randomUUID()}.pdf`,
           tipoMime: 'application/pdf',
           tamanho: 10,
           caminho: `/tmp/${randomUUID()}.pdf`,
@@ -344,7 +346,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     await arquivo(empresaA, `contrato-${sufixo}.pdf`, neg1);
     await arquivo(empresaA, `outro-cliente-${sufixo}.pdf`, negC2);
     await arquivo(empresaB, `forjado-${sufixo}.pdf`, neg1);
-
     // Isolamento: cliente homônimo na outra empresa com seu próprio negócio
     await negocio({
       empresaId: empresaB,
@@ -352,16 +353,19 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       etapaId: etapaB.id,
       criadoEm: d('2026-09-02T12:00:00Z'),
     });
-  }, 120_000);
-
+  }, 120000);
   afterAll(async () => {
     for (const empresaId of empresas) {
-      await operacional.checklistItemPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
+      await operacional.checklistItemPedido
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
       await operacional.comissaoPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.pagamentoPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.itemPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.pedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.itemOrcamento.deleteMany({ where: { orcamento: { empresaId } } }).catch(() => undefined);
+      await operacional.itemOrcamento
+        .deleteMany({ where: { orcamento: { empresaId } } })
+        .catch(() => undefined);
       await operacional.orcamento.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.arquivo.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.oportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
@@ -371,8 +375,7 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 60_000);
-
+  }, 60000);
   it('resumo exclui pedido CANCELADO e define última compra e parceiro de origem', async () => {
     const ficha = (await contatos.obter(empresaA, c1)) as any;
     const { resumo, historico } = ficha.fichaCliente;
@@ -380,7 +383,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     expect(resumo.quantidadePedidos).toBe(2);
     expect(new Date(resumo.ultimaCompraEm).toISOString()).toBe('2026-09-20T12:00:00.000Z');
     expect(resumo.parceiroOrigem).toEqual({ id: parceiro, nome: `Parceiro ${sufixo}` });
-
     expect(historico).toHaveLength(2);
     const h2 = historico.find((n: any) => n.id === neg2);
     expect(h2.orcamentos).toHaveLength(2);
@@ -389,12 +391,11 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     const h1 = historico.find((n: any) => n.id === neg1);
     expect(h1.etapa.chaveSistema).toBe(ChaveEtapaSistema.PEDIDO_FINALIZADO);
     expect(h1.pedidos[0].checklist).toEqual([
-      { tipo: 'ENTREGUE', concluido: true, aplicavel: true },
+      { tipo: 'PAGAMENTO_RECEBIDO', concluido: true, aplicavel: true },
     ]);
     // cliente comum não ganha seções de parceiro
     expect(ficha.extratoComissoes).toBeUndefined();
   });
-
   it('anexos só do cliente e da empresa; outra empresa não enxerga o contato', async () => {
     const ficha = (await contatos.obter(empresaA, c1)) as any;
     const anexos = ficha.fichaCliente.anexos;
@@ -405,14 +406,12 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       negocioCodigo: expect.stringContaining('NEG-'),
     });
     expect(anexos[0].negocioTitulo).toContain('Negócio');
-
     await expect(contatos.obter(empresaB, c1)).rejects.toMatchObject({
       codigo: 'CONTATO_NAO_ENCONTRADO',
     });
     const fichaB = (await contatos.listar(empresaB, { pagina: 1, porPagina: 20 })).dados;
     expect(fichaB.every((c) => c.empresaId === empresaB)).toBe(true);
   });
-
   it('extrato do parceiro usa snapshot de RT, não o rtPadrao atual', async () => {
     await operacional.contato.update({
       where: { id: parceiro },
@@ -437,7 +436,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     // ordenado por data desc
     const datas = extrato.map((l) => new Date(l.data).getTime());
     expect([...datas].sort((x, y) => y - x)).toEqual(datas);
-
     const abertos = ficha.negociosAbertos as any[];
     const ids = abertos.map((n) => n.id);
     expect(ids).toContain(neg5);
@@ -447,7 +445,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       clienteNome: `Cliente Tres ${sufixo}`,
     });
   });
-
   it('listar parceiros agrega vendas e comissões, com filtro de período', async () => {
     const todos = await contatos.listar(empresaA, {
       pagina: 1,
@@ -462,7 +459,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       comissaoAPagar: 125,
       comissaoPaga: 200,
     });
-
     const setembro = (await contatos.listar(empresaA, {
       pagina: 1,
       porPagina: 20,
@@ -476,7 +472,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       comissaoAPagar: 125,
       comissaoPaga: 0,
     });
-
     const outubro = (await contatos.listar(empresaA, {
       pagina: 1,
       porPagina: 20,
@@ -491,7 +486,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       comissaoPaga: 200,
     });
   });
-
   it('visão geral de comissões: A_PAGAR por padrão, soma e isolamento por empresa', async () => {
     const res = await contatos.listarComissoes(empresaA, { pagina: 1, porPagina: 20 });
     expect(res.dados).toHaveLength(1);
@@ -507,7 +501,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       valorComissao: 125,
       status: 'A_PAGAR',
     });
-
     const pagas = await contatos.listarComissoes(empresaA, {
       pagina: 1,
       porPagina: 20,
@@ -516,14 +509,12 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     });
     expect(pagas.dados).toHaveLength(1);
     expect(pagas.totalComissaoAPagar).toBe(125);
-
     const todas = await contatos.listarComissoes(empresaA, {
       pagina: 1,
       porPagina: 20,
       status: 'TODAS',
     });
     expect(todas.total).toBe(3);
-
     const periodo = await contatos.listarComissoes(empresaA, {
       pagina: 1,
       porPagina: 20,
@@ -531,16 +522,13 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
       de: '2026-10-01',
     });
     expect(periodo.dados.every((l) => l.data >= new Date('2026-10-01'))).toBe(true);
-
     const outra = await contatos.listarComissoes(empresaB, { pagina: 1, porPagina: 20 });
     expect(outra.total).toBe(0);
     expect(outra.totalComissaoAPagar).toBe(0);
-
     await expect(
       contatos.listarComissoes(empresaA, { pagina: 1, porPagina: 20, status: 'XYZ' }),
     ).rejects.toMatchObject({ codigo: 'STATUS_COMISSAO_INVALIDO' });
   });
-
   it('sem VER_COMISSOES/VER_FATURAMENTO os campos financeiros são removidos', async () => {
     const lista = await permissoes.filtrar(
       gestorSemChaves(),
@@ -551,21 +539,18 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     expect(lista.dados[0]).not.toHaveProperty('valorComissao');
     expect(lista.dados[0]).not.toHaveProperty('rtPercentual');
     expect(lista.dados[0]).toHaveProperty('pedidoNumero');
-
     const completa = await permissoes.filtrar(
       proprietario(),
       contatos.listarComissoes(empresaA, { pagina: 1, porPagina: 20 }),
     );
     expect(completa.totalComissaoAPagar).toBe(125);
     expect(completa.dados[0]).toHaveProperty('valorComissao');
-
     const fichaParceiro = (await permissoes.filtrar(
       gestorSemChaves(),
       contatos.obter(empresaA, parceiro),
     )) as any;
     expect(fichaParceiro.extratoComissoes).toBeUndefined();
     expect(fichaParceiro.negociosAbertos).toBeUndefined();
-
     const fichaCliente = (await permissoes.filtrar(
       gestorSemChaves(),
       contatos.obter(empresaA, c1),
@@ -575,7 +560,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     expect(fichaCliente.fichaCliente.resumo.ultimaCompraEm).toBeUndefined();
     expect(fichaCliente.fichaCliente.resumo.parceiroOrigem).toBeDefined();
     expect(fichaCliente.fichaCliente.historico).toHaveLength(2);
-
     const parceiros = (await permissoes.filtrar(
       gestorSemChaves(),
       contatos.listar(empresaA, { pagina: 1, porPagina: 20, parceiro: 'true' }),
@@ -590,7 +574,6 @@ describe.skipIf(!ATIVO)('ECOL-09b/10b ficha do cliente e comissões', () => {
     ]) {
       expect(linha).not.toHaveProperty(campo);
     }
-
     const completo = (await permissoes.filtrar(
       proprietario(),
       contatos.obter(empresaA, c1),

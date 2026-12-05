@@ -17,11 +17,6 @@ enum PerfilUsuario {
   ATENDENTE
 }
 
-enum RamoProduto {
-  CONSTRUCAO
-  SAUDE
-}
-
 enum SegmentoEmpresa {
   ILUMINACAO
   PISOS_REVESTIMENTOS
@@ -33,23 +28,23 @@ enum SegmentoEmpresa {
 }
 
 model Empresa {
-  id                String          @id @default(uuid())
+  id                String          @id @default(uuid()) @db.Uuid
   nome              String
   nomeFantasia      String?
-  ramo              RamoProduto     @default(CONSTRUCAO)
   segmento          SegmentoEmpresa @default(OUTRO)
   telefone          String?
   cidade            String?
   estado            String?
-  logoArquivoId     String?
+  logoArquivoId     String?         @db.Uuid
   cnpj              String?
   inscricaoEstadual String?
   enderecoFiscal    Json?
   configuracoes     Json            @default("{}")
-  /// Onde está o database operacional desta empresa.
-  databaseHost      String          @default("localhost")
-  databasePort      Int             @default(5432)
-  databaseName      String
+  modulos           Json            @default("{}")
+  /// false = tenant suspenso: login comercial bloqueado, dados preservados.
+  ativa             Boolean         @default(true)
+  /// null = sem teto; senão máximo de usuários ativos na equipe.
+  limiteUsuarios    Int?
   criadoEm          DateTime        @default(now())
   atualizadoEm      DateTime        @updatedAt
 
@@ -61,8 +56,8 @@ model Empresa {
 }
 
 model Usuario {
-  id              String        @id @default(uuid())
-  empresaId       String
+  id              String        @id @default(uuid()) @db.Uuid
+  empresaId       String        @db.Uuid
   nome            String
   email           String        @unique
   senhaHash       String
@@ -83,8 +78,8 @@ model Usuario {
 
 /// Perfil reutilizável de permissões (template). Aplicar copia chaves ao usuário; não sincroniza depois.
 model ConjuntoPermissao {
-  id           String   @id @default(uuid())
-  empresaId    String
+  id           String   @id @default(uuid()) @db.Uuid
+  empresaId    String   @db.Uuid
   nome         String
   chaves       String[]
   criadoEm     DateTime @default(now())
@@ -93,23 +88,21 @@ model ConjuntoPermissao {
   empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
 
   @@unique([empresaId, nome])
-  @@index([empresaId])
   @@map("conjuntos_permissao")
 }
 
 /// Chave concedida a um usuário. conjuntoId = último template aplicado (metadado; não sincroniza).
 model ConcessaoPermissao {
-  id         String   @id @default(uuid())
-  empresaId  String
-  usuarioId  String
+  empresaId  String   @db.Uuid
+  usuarioId  String   @db.Uuid
   chave      String
-  conjuntoId String?
+  conjuntoId String?  @db.Uuid
   criadoEm   DateTime @default(now())
 
   empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
 
-  @@unique([usuarioId, chave])
+  @@id([usuarioId, chave])
   @@index([empresaId, usuarioId])
   @@map("concessoes_permissao")
 }
@@ -117,9 +110,9 @@ model ConcessaoPermissao {
 /// Trilha de permissão. Fica neste banco para entrar na mesma transação da concessão.
 /// Sem chave estrangeira: apagar a empresa não apaga o histórico por cascata.
 model LogAuditoria {
-  id         String   @id @default(uuid())
-  empresaId  String
-  usuarioId  String?
+  id         String   @id @default(uuid()) @db.Uuid
+  empresaId  String   @db.Uuid
+  usuarioId  String?  @db.Uuid
   tipo       String
   entidade   String
   entidadeId String

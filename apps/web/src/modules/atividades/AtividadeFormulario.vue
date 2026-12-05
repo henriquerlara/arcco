@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
-import { PersonalizacaoComercial, TipoAtividade } from '@arcco/contratos';
+import { TipoAtividade } from '@arcco/contratos';
 import type { Atividade } from '@/types';
 import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
@@ -13,13 +13,9 @@ import SeletorUsuario from '@/components/formularios/SeletorUsuario.vue';
 import SeletorContato from '@/components/formularios/SeletorContato.vue';
 import { servicoAtividades } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
-import {
-  ROTULO_TIPO_ATIVIDADE,
-  ROTULO_TIPO_ATIVIDADE_ECOLUME,
-  opcoesDe,
-} from '@/composables/rotulos';
-import { useAutenticacaoStore } from '@/stores/autenticacao';
-
+import { ROTULO_TIPO_ATIVIDADE_COMERCIAL, opcoesDe } from '@/composables/rotulos';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 const props = defineProps<{
   modelValue: boolean;
   atividade?: Atividade | null;
@@ -27,38 +23,24 @@ const props = defineProps<{
   contatoId?: string | null;
   obraId?: string | null;
 }>();
-
 const emit = defineEmits<{
   (e: 'update:modelValue', valor: boolean): void;
   (e: 'salvo', atividade: Atividade): void;
 }>();
-
-const auth = useAutenticacaoStore();
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
 const salvando = ref(false);
-
 const opcoesTipo = computed(() =>
-  ecolume.value
-    ? opcoesDe(ROTULO_TIPO_ATIVIDADE_ECOLUME as Record<string, string>).filter(
-        (o) => o.valor !== TipoAtividade.ENTREGA,
-      )
-    : opcoesDe(ROTULO_TIPO_ATIVIDADE),
+  opcoesDe(ROTULO_TIPO_ATIVIDADE_COMERCIAL as Record<string, string>).filter(
+    (o) => o.valor !== TipoAtividade.ENTREGA,
+  ),
 );
-
 const aberto = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', v),
 });
 const ehEdicao = computed(() => !!props.atividade);
-const semRelacaoFixa = computed(
-  () => !props.oportunidadeId && !props.contatoId && !props.obraId,
-);
-
+const semRelacaoFixa = computed(() => !props.oportunidadeId && !props.contatoId && !props.obraId);
 const form = reactive({
   tipo: TipoAtividade.FOLLOW_UP as string,
   titulo: '',
@@ -67,8 +49,7 @@ const form = reactive({
   responsavelId: null as string | null,
   contatoId: null as string | null,
 });
-const erros = reactive<Record<string, string>>({});
-
+const erros = criarErrosFormulario();
 watch(
   () => props.modelValue,
   (ab) => {
@@ -80,16 +61,14 @@ watch(
     form.vencimento = a?.vencimento ? a.vencimento.slice(0, 16) : '';
     form.responsavelId = a?.responsavelId ?? null;
     form.contatoId = props.contatoId ?? a?.contatoId ?? a?.oportunidade?.contato?.id ?? null;
-    Object.keys(erros).forEach((k) => delete erros[k]);
+    limparErros(erros);
   },
 );
-
 async function salvar() {
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   if (form.titulo.trim().length < 2) erros.titulo = 'Informe um título';
   if (!form.vencimento) erros.vencimento = 'Informe o vencimento';
-  if (Object.keys(erros).length) return;
-
+  if (temErros(erros)) return;
   salvando.value = true;
   try {
     const payload = {
@@ -133,13 +112,13 @@ async function salvar() {
         <div class="space-y-1.5">
           <Label obrigatorio>Vencimento</Label>
           <Input v-model="form.vencimento" type="datetime-local" :invalido="!!erros.vencimento" />
-          <p v-if="erros.vencimento" class="text-xs text-erro">{{ erros.vencimento }}</p>
+          <MensagemErro :mensagem="erros.vencimento" />
         </div>
       </div>
       <div class="space-y-1.5">
         <Label obrigatorio>Título</Label>
         <Input v-model="form.titulo" :invalido="!!erros.titulo" />
-        <p v-if="erros.titulo" class="text-xs text-erro">{{ erros.titulo }}</p>
+        <MensagemErro :mensagem="erros.titulo" />
       </div>
       <div class="space-y-1.5">
         <Label>Descrição</Label>

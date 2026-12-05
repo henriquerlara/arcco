@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type {
   ajusteEstoqueSchema,
+  atualizarProdutoSchema,
   criarProdutoSchema,
   entradaEstoqueSchema,
 } from '@arcco/contratos';
@@ -8,10 +9,10 @@ import {
   calcularPrecoSugerido,
   PermissaoComercial,
   possuiPermissao,
-  statusEstoqueEcolume,
+  statusEstoqueComercial,
   TipoAuditoria,
   TipoMovimentacaoEstoque,
-  type StatusEstoqueEcolume,
+  type StatusEstoqueComercial,
 } from '@arcco/contratos';
 import type { z } from 'zod';
 import { Prisma } from '@prisma/client';
@@ -20,29 +21,12 @@ import { Erros } from '../../common/erros/erros';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
 import { calcularCustoAposEntrada, precisaCustoReferenciaSaldo } from './custo-medio';
-
 type CriarProdutoInput = z.infer<typeof criarProdutoSchema>;
-type AtualizarProdutoInput = {
-  sku?: string | null;
-  nome?: string;
-  descricao?: string | null;
-  unidade?: string;
-  precoVenda?: number;
-  estoqueMinimo?: number;
-  controlaEstoque?: boolean;
-  ativo?: boolean;
-  ncm?: string | null;
-  nomeFiscal?: string | null;
-  descricaoComercial?: string | null;
-  codigoFornecedor?: string | null;
-  ean?: string | null;
-  cest?: string | null;
-  origemFiscal?: string | null;
+type AtualizarProdutoInput = z.infer<typeof atualizarProdutoSchema> & {
   codigoInterno?: string | null;
 };
 type EntradaEstoqueInput = z.infer<typeof entradaEstoqueSchema>;
 type AjusteEstoqueInput = z.infer<typeof ajusteEstoqueSchema>;
-
 /**
  * Efeito já aplicado por `entrada`, `baixarPorOrcamento` e `ajuste`.
  * ENTRADA soma a quantidade gravada. BAIXA subtrai a quantidade gravada.
@@ -51,53 +35,21 @@ type AjusteEstoqueInput = z.infer<typeof ajusteEstoqueSchema>;
  * grava uma ENTRADA. Tolerância só absorve ruído de float, não divergência real.
  */
 const TOLERANCIA_SALDO = 1e-6;
-
 export function efeitoNoSaldo(tipo: TipoMovimentacaoEstoque, quantidade: number): number {
   if (tipo === TipoMovimentacaoEstoque.BAIXA) return -quantidade;
   if (tipo === TipoMovimentacaoEstoque.ENTRADA || tipo === TipoMovimentacaoEstoque.AJUSTE) {
     return quantidade;
   }
   const desconhecido: never = tipo;
-  throw Erros.invalido('MOVIMENTACAO_DESCONHECIDA', `Tipo de movimentacao nao reconhecido: ${String(desconhecido)}`);
+  throw Erros.invalido(
+    'MOVIMENTACAO_DESCONHECIDA',
+    `Tipo de movimentacao nao reconhecido: ${String(desconhecido)}`,
+  );
 }
-
-/** Some só na resposta da empresa com a flag. Custo continua sujeito à ECOL-26a. */
-const CAMPOS_SO_ECOLUME = new Set([
-  'nomeFiscal',
-  'descricaoComercial',
-  'codigoFornecedor',
-  'ean',
-  'cest',
-  'origemFiscal',
-  'codigoInterno',
-  'fatorConversao',
-  'ipi',
-  'margem',
-  'custoMedio',
-  'ultimoPreco',
-  'precoUnitarioCusto',
-  'custoReferenciaSaldo',
-  'motivo',
-]);
-
 function numeroDoCodigo(codigo: string | null): number {
   const encontrado = codigo?.match(/^CI-(\d+)$/);
   return encontrado ? Number(encontrado[1]) : 0;
 }
-
-function omitirEstruturaNova<T>(valor: T): T {
-  if (Array.isArray(valor)) return valor.map((item) => omitirEstruturaNova(item)) as T;
-  if (!valor || typeof valor !== 'object') return valor;
-  if (valor instanceof Date) return valor;
-  if (Prisma.Decimal.isDecimal(valor)) return Number(valor) as T;
-  const saida: Record<string, unknown> = {};
-  for (const [campo, conteudo] of Object.entries(valor as Record<string, unknown>)) {
-    if (CAMPOS_SO_ECOLUME.has(campo)) continue;
-    saida[campo] = omitirEstruturaNova(conteudo);
-  }
-  return saida as T;
-}
-
 /** Resposta HTTP e testes continuam com number; o banco guarda DECIMAL(18,4). */
 function normalizarDecimais<T>(valor: T): T {
   if (Array.isArray(valor)) return valor.map((item) => normalizarDecimais(item)) as T;
@@ -110,12 +62,10 @@ function normalizarDecimais<T>(valor: T): T {
   }
   return saida as T;
 }
-
 function numeroOuNulo(valor: Prisma.Decimal | number | null | undefined): number | null {
   if (valor == null) return null;
   return Number(valor);
 }
-
 @Injectable()
 export class ProdutosService {
   constructor(
@@ -123,22 +73,21 @@ export class ProdutosService {
     private readonly auditoria: AuditoriaService,
     private readonly permissoes: PermissoesService,
   ) {}
-
   private async expor<T>(empresaId: string, valor: T): Promise<T> {
-    const normalizado = normalizarDecimais(valor);
-    if (await this.permissoes.empresaEcolume(empresaId)) return normalizado;
-    return omitirEstruturaNova(normalizado);
+    void empresaId;
+    return normalizarDecimais(valor);
   }
-
   private async proximoCodigo(tx: Prisma.TransactionClient, empresaId: string): Promise<string> {
     const existentes = await tx.produto.findMany({
       where: { empresaId, codigoInterno: { not: null } },
       select: { codigoInterno: true },
     });
-    const maior = existentes.reduce((max, item) => Math.max(max, numeroDoCodigo(item.codigoInterno)), 0);
+    const maior = existentes.reduce(
+      (max, item) => Math.max(max, numeroDoCodigo(item.codigoInterno)),
+      0,
+    );
     return `CI-${String(maior + 1).padStart(6, '0')}`;
   }
-
   private async gravarCodigo(
     tx: Prisma.TransactionClient,
     empresaId: string,
@@ -148,25 +97,26 @@ export class ProdutosService {
     await tx.$executeRaw`
       UPDATE "produtos"
       SET "codigoInterno" = ${codigo}
-      WHERE "id" = ${id}
-        AND "empresaId" = ${empresaId}
+      WHERE "id" = ${id}::uuid
+        AND "empresaId" = ${empresaId}::uuid
         AND "codigoInterno" IS NULL
     `;
   }
-
   /**
    * Atribui código interno só onde está vazio, na ordem de criação.
-   * Não altera saldo, preço, SKU nem código já gravado. Sem a flag, não grava.
+   * Não altera saldo, preço, SKU nem código já gravado.
    */
   async garantirCodigosInternos(empresaId: string): Promise<number> {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) return 0;
     return this.prisma.$transaction(async (tx) => {
       const produtos = await tx.produto.findMany({
         where: { empresaId },
         orderBy: [{ criadoEm: 'asc' }, { id: 'asc' }],
         select: { id: true, codigoInterno: true },
       });
-      let maior = produtos.reduce((max, item) => Math.max(max, numeroDoCodigo(item.codigoInterno)), 0);
+      let maior = produtos.reduce(
+        (max, item) => Math.max(max, numeroDoCodigo(item.codigoInterno)),
+        0,
+      );
       let atribuidos = 0;
       for (const produto of produtos) {
         if (produto.codigoInterno) continue;
@@ -178,16 +128,7 @@ export class ProdutosService {
       return atribuidos;
     });
   }
-
   async listar(empresaId: string, apenasAtivos = false) {
-    const ecolume = await this.permissoes.empresaEcolume(empresaId);
-    if (!ecolume) {
-      const produtos = await this.prisma.produto.findMany({
-        where: { empresaId, ...(apenasAtivos ? { ativo: true } : {}) },
-        orderBy: [{ nome: 'asc' }],
-      });
-      return this.expor(empresaId, produtos);
-    }
     const produtos = await this.prisma.produto.findMany({
       where: { empresaId, ...(apenasAtivos ? { ativo: true } : {}) },
       orderBy: [{ nome: 'asc' }],
@@ -195,10 +136,8 @@ export class ProdutosService {
         fornecedor: { select: { id: true, nome: true, aliquotaSt: true } },
       },
     });
-    // Anexo de preço sugerido (§10.3) — visível sem VER_CUSTOS.
     const comSugerido = produtos.map((p) => {
-      const st =
-        p.fornecedor?.aliquotaSt == null ? null : Number(p.fornecedor.aliquotaSt);
+      const st = p.fornecedor?.aliquotaSt == null ? null : Number(p.fornecedor.aliquotaSt);
       const ultimo = p.ultimoPreco == null ? null : Number(p.ultimoPreco);
       return {
         ...p,
@@ -212,8 +151,7 @@ export class ProdutosService {
     });
     return this.expor(empresaId, comSugerido);
   }
-
-  /** Lista operacional de estoque. Com ECOLUME: status 7.11, busca ampliada e filtros. */
+  /** Lista operacional de estoque (status, busca ampliada, filtros). */
   async listarEstoque(
     empresaId: string,
     filtros: {
@@ -221,49 +159,18 @@ export class ProdutosService {
       soCriticos?: boolean;
       soComControle?: boolean;
       fornecedorId?: string;
-      status?: StatusEstoqueEcolume;
+      status?: StatusEstoqueComercial;
     } = {},
   ) {
-    if (await this.permissoes.empresaEcolume(empresaId)) {
-      return this.listarEstoqueEcolume(empresaId, filtros);
-    }
-
-    const produtos = await this.prisma.produto.findMany({
-      where: {
-        empresaId,
-        ativo: true,
-        ...(filtros.soComControle !== false ? { controlaEstoque: true } : {}),
-        ...(filtros.busca
-          ? {
-              OR: [
-                { nome: { contains: filtros.busca } },
-                { sku: { contains: filtros.busca } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: [{ nome: 'asc' }],
-    });
-
-    const comStatus = produtos.map((p) => ({
-      ...p,
-      critico: p.controlaEstoque && p.estoqueAtual <= p.estoqueMinimo,
-      zerado: p.controlaEstoque && p.estoqueAtual <= 0,
-    }));
-
-    if (filtros.soCriticos) {
-      return this.expor(empresaId, comStatus.filter((p) => p.critico));
-    }
-    return this.expor(empresaId, comStatus);
+    return this.listarEstoqueComercial(empresaId, filtros);
   }
-
-  private async listarEstoqueEcolume(
+  private async listarEstoqueComercial(
     empresaId: string,
     filtros: {
       busca?: string;
       soCriticos?: boolean;
       fornecedorId?: string;
-      status?: StatusEstoqueEcolume;
+      status?: StatusEstoqueComercial;
     },
   ) {
     const termo = filtros.busca?.trim();
@@ -293,13 +200,11 @@ export class ProdutosService {
       },
       orderBy: [{ nome: 'asc' }, { id: 'asc' }],
     });
-
     let linhas = produtos.map((p) => {
       const ultimoPreco = p.ultimoPreco == null ? null : Number(p.ultimoPreco);
       const custoMedio = p.custoMedio == null ? null : Number(p.custoMedio);
-      const aliquotaSt =
-        p.fornecedor?.aliquotaSt == null ? null : Number(p.fornecedor.aliquotaSt);
-      const status = statusEstoqueEcolume(p);
+      const aliquotaSt = p.fornecedor?.aliquotaSt == null ? null : Number(p.fornecedor.aliquotaSt);
+      const status = statusEstoqueComercial(p);
       return {
         id: p.id,
         nome: p.nome,
@@ -339,61 +244,42 @@ export class ProdutosService {
         zerado: false,
       };
     });
-
     if (filtros.status) {
       linhas = linhas.filter((l) => l.status === filtros.status);
     } else if (filtros.soCriticos) {
       linhas = linhas.filter((l) => l.status === 'BAIXO' || l.status === 'A_COMPRAR');
     }
-
     return this.expor(empresaId, linhas);
   }
-
   async resumoEstoque(empresaId: string) {
-    if (await this.permissoes.empresaEcolume(empresaId)) {
-      const produtos = await this.prisma.produto.findMany({
-        where: { empresaId, ativo: true },
-        select: {
-          controlaEstoque: true,
-          estoqueAtual: true,
-          estoqueMinimo: true,
-        },
-      });
-      let abaixoMinimo = 0;
-      let aComprar = 0;
-      let sobEncomenda = 0;
-      for (const p of produtos) {
-        const status = statusEstoqueEcolume(p);
-        if (status === 'BAIXO') abaixoMinimo += 1;
-        else if (status === 'A_COMPRAR') aComprar += 1;
-        else if (status === 'SOB_ENCOMENDA') sobEncomenda += 1;
-      }
-      return {
-        produtosCadastrados: produtos.length,
-        abaixoMinimo,
-        aComprar,
-        sobEncomenda,
-        // Compatível com clientes que ainda leem as chaves legadas.
-        totalComControle: produtos.filter((p) => p.controlaEstoque).length,
-        criticos: abaixoMinimo + aComprar,
-        zerados: 0,
-      };
-    }
-
     const produtos = await this.prisma.produto.findMany({
-      where: { empresaId, ativo: true, controlaEstoque: true },
-      select: { id: true, estoqueAtual: true, estoqueMinimo: true },
+      where: { empresaId, ativo: true },
+      select: {
+        controlaEstoque: true,
+        estoqueAtual: true,
+        estoqueMinimo: true,
+      },
     });
-    const criticos = produtos.filter((p) => p.estoqueAtual <= p.estoqueMinimo);
-    const zerados = produtos.filter((p) => p.estoqueAtual <= 0);
+    let abaixoMinimo = 0;
+    let aComprar = 0;
+    let sobEncomenda = 0;
+    for (const p of produtos) {
+      const status = statusEstoqueComercial(p);
+      if (status === 'BAIXO') abaixoMinimo += 1;
+      else if (status === 'A_COMPRAR') aComprar += 1;
+      else if (status === 'SOB_ENCOMENDA') sobEncomenda += 1;
+    }
     return {
-      totalComControle: produtos.length,
-      criticos: criticos.length,
-      zerados: zerados.length,
+      produtosCadastrados: produtos.length,
+      abaixoMinimo,
+      aComprar,
+      sobEncomenda,
+      totalComControle: produtos.filter((p) => p.controlaEstoque).length,
+      criticos: abaixoMinimo + aComprar,
+      zerados: 0,
     };
   }
-
-  /** Histórico global (aba Movimentações). Só ECOLUME. */
+  /** Histórico global (aba Movimentações). */
   async listarMovimentacoesEstoque(
     empresaId: string,
     filtros: {
@@ -405,12 +291,6 @@ export class ProdutosService {
       limite?: number;
     } = {},
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.naoEncontrado(
-        'MOVIMENTACOES_INDISPONIVEL',
-        'Historico global de movimentacoes disponivel apenas na personalizacao ECOLUME',
-      );
-    }
     const de = filtros.de ? new Date(filtros.de) : undefined;
     const ate = filtros.ate ? new Date(filtros.ate) : undefined;
     const movimentos = await this.prisma.movimentacaoEstoque.findMany({
@@ -444,15 +324,8 @@ export class ProdutosService {
     });
     return this.expor(empresaId, movimentos);
   }
-
-  /** Saldo negativo agrupado por fornecedor. Sem pedidos (ECOL-16). */
+  /** Saldo negativo agrupado por fornecedor. Sem pedidos (). */
   async listaCompra(empresaId: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.naoEncontrado(
-        'LISTA_COMPRA_INDISPONIVEL',
-        'Lista de compra disponivel apenas na personalizacao ECOLUME',
-      );
-    }
     const produtos = await this.prisma.produto.findMany({
       where: {
         empresaId,
@@ -465,7 +338,6 @@ export class ProdutosService {
       },
       orderBy: [{ nome: 'asc' }],
     });
-
     type Grupo = {
       fornecedorId: string | null;
       fornecedorNome: string;
@@ -481,7 +353,6 @@ export class ProdutosService {
       }>;
       totalFaltante: number;
     };
-
     const mapa = new Map<string, Grupo>();
     for (const p of produtos) {
       const chave = p.fornecedorId ?? '__sem_fornecedor__';
@@ -508,24 +379,36 @@ export class ProdutosService {
       });
       grupo.totalFaltante += faltante;
     }
-
-    return [...mapa.values()].sort((a, b) => a.fornecedorNome.localeCompare(b.fornecedorNome, 'pt-BR'));
+    return [...mapa.values()].sort((a, b) =>
+      a.fornecedorNome.localeCompare(b.fornecedorNome, 'pt-BR'),
+    );
   }
-
   buscar(empresaId: string, id: string) {
-    return this.prisma.produto.findFirst({ where: { id, empresaId } });
+    return this.prisma.produto.findFirst({
+      where: { id, empresaId },
+      include: {
+        fornecedor: { select: { id: true, nome: true, nomeCurto: true, aliquotaSt: true } },
+      },
+    });
   }
-
   async obter(empresaId: string, id: string) {
     const produto = await this.buscar(empresaId, id);
     if (!produto) throw Erros.naoEncontrado('PRODUTO_NAO_ENCONTRADO', 'Produto nao encontrado');
+    const st =
+      produto.fornecedor?.aliquotaSt == null ? null : Number(produto.fornecedor.aliquotaSt);
+    const ultimo = produto.ultimoPreco == null ? null : Number(produto.ultimoPreco);
     return this.expor(empresaId, {
       ...produto,
       critico: produto.controlaEstoque && produto.estoqueAtual <= produto.estoqueMinimo,
       zerado: produto.controlaEstoque && produto.estoqueAtual <= 0,
+      precoSugerido: calcularPrecoSugerido({
+        ultimoPreco: ultimo,
+        ipiPercentual: produto.ipi,
+        aliquotaStPercentual: st,
+        margem: produto.margem,
+      }),
     });
   }
-
   async listarMovimentacoes(empresaId: string, produtoId: string, limite = 100) {
     await this.obter(empresaId, produtoId);
     const movimentos = await this.prisma.movimentacaoEstoque.findMany({
@@ -535,68 +418,62 @@ export class ProdutosService {
     });
     return this.expor(empresaId, movimentos);
   }
-
   async criar(empresaId: string, dto: CriarProdutoInput, usuarioId?: string | null) {
     const saldoInicial = dto.saldoInicial ?? 0;
     const controla = dto.controlaEstoque ?? true;
-
-    return this.prisma.$transaction(async (tx) => {
-      const produto = await tx.produto.create({
-        data: {
-          empresaId,
-          sku: dto.sku?.trim() || null,
-          nome: dto.nome,
-          descricao: dto.descricao ?? null,
-          unidade: dto.unidade ?? 'un',
-          ncm: dto.ncm?.replace(/\D/g, '') || null,
-          nomeFiscal: dto.nomeFiscal ?? null,
-          descricaoComercial: dto.descricaoComercial ?? null,
-          codigoFornecedor: dto.codigoFornecedor ?? null,
-          ean: dto.ean ?? null,
-          cest: dto.cest ?? null,
-          origemFiscal: dto.origemFiscal ?? null,
-          precoVenda: dto.precoVenda ?? 0,
-          estoqueAtual: controla ? saldoInicial : 0,
-          estoqueMinimo: dto.estoqueMinimo ?? 0,
-          controlaEstoque: controla,
-          ativo: dto.ativo ?? true,
-        },
-      });
-
-      if (controla && saldoInicial > 0) {
-        await tx.movimentacaoEstoque.create({
+    return this.prisma
+      .$transaction(async (tx) => {
+        const produto = await tx.produto.create({
           data: {
             empresaId,
-            produtoId: produto.id,
-            tipo: TipoMovimentacaoEstoque.ENTRADA,
-            quantidade: saldoInicial,
-            saldoApos: saldoInicial,
-            observacao: 'Saldo inicial no cadastro',
-            usuarioId: usuarioId ?? null,
+            sku: dto.sku?.trim() || null,
+            nome: dto.nome,
+            descricao: dto.descricao ?? null,
+            unidade: dto.unidade ?? 'un',
+            ncm: dto.ncm?.replace(/\D/g, '') || null,
+            nomeFiscal: dto.nomeFiscal ?? null,
+            descricaoComercial: dto.descricaoComercial ?? null,
+            codigoFornecedor: dto.codigoFornecedor ?? null,
+            ean: dto.ean ?? null,
+            cest: dto.cest ?? null,
+            origemFiscal: dto.origemFiscal ?? null,
+            precoVenda: dto.precoVenda ?? 0,
+            estoqueAtual: controla ? saldoInicial : 0,
+            estoqueMinimo: dto.estoqueMinimo ?? 0,
+            controlaEstoque: controla,
+            ativo: dto.ativo ?? true,
           },
         });
-        await this.auditoria.registrar(tx, {
-          empresaId,
-          usuarioId,
-          tipo: TipoAuditoria.ENTRADA_ESTOQUE,
-          entidade: 'produto',
-          entidadeId: produto.id,
-          anterior: { estoqueAtual: 0 },
-          posterior: { estoqueAtual: saldoInicial, quantidade: saldoInicial },
-        });
-      }
-
-      if (await this.permissoes.empresaEcolume(empresaId)) {
+        if (controla && saldoInicial > 0) {
+          await tx.movimentacaoEstoque.create({
+            data: {
+              empresaId,
+              produtoId: produto.id,
+              tipo: TipoMovimentacaoEstoque.ENTRADA,
+              quantidade: saldoInicial,
+              saldoApos: saldoInicial,
+              observacao: 'Saldo inicial no cadastro',
+              usuarioId: usuarioId ?? null,
+            },
+          });
+          await this.auditoria.registrar(tx, {
+            empresaId,
+            usuarioId,
+            tipo: TipoAuditoria.ENTRADA_ESTOQUE,
+            entidade: 'produto',
+            entidadeId: produto.id,
+            anterior: { estoqueAtual: 0 },
+            posterior: { estoqueAtual: saldoInicial, quantidade: saldoInicial },
+          });
+        }
         const codigo = await this.proximoCodigo(tx, empresaId);
         await this.gravarCodigo(tx, empresaId, produto.id, codigo);
-      }
-
-      return tx.produto.findFirstOrThrow({ where: { id: produto.id } });
-    }).then((produto) => this.expor(empresaId, produto));
+        return tx.produto.findFirstOrThrow({ where: { id: produto.id } });
+      })
+      .then((produto) => this.expor(empresaId, produto));
   }
-
   /**
-   * ECOL-15 — cadastro rápido a partir do orçamento.
+   * cadastro rápido a partir do orçamento.
    * Saldo 0, código interno, último preço de referência; sem movimento e sem custo médio.
    */
   async criarCadastroRapidoTx(
@@ -613,9 +490,6 @@ export class ProdutosService {
       precoVenda?: number;
     },
   ) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.invalido('CADASTRO_RAPIDO_INDISPONIVEL', 'Cadastro rapido so na personalizacao ECOLUME');
-    }
     const fornecedor = await tx.fornecedor.findFirst({
       where: { id: entrada.fornecedorId, empresaId, ativo: true },
       select: { id: true, aliquotaSt: true },
@@ -623,10 +497,16 @@ export class ProdutosService {
     if (!fornecedor) {
       throw Erros.naoEncontrado('FORNECEDOR_NAO_ENCONTRADO', 'Fornecedor nao encontrado');
     }
-    if (entrada.custoReferencia == null || !Number.isFinite(entrada.custoReferencia) || entrada.custoReferencia < 0) {
-      throw Erros.invalido('CUSTO_REFERENCIA_OBRIGATORIO', 'Informe o custo de referencia do item novo');
+    if (
+      entrada.custoReferencia == null ||
+      !Number.isFinite(entrada.custoReferencia) ||
+      entrada.custoReferencia < 0
+    ) {
+      throw Erros.invalido(
+        'CUSTO_REFERENCIA_OBRIGATORIO',
+        'Informe o custo de referencia do item novo',
+      );
     }
-
     const produto = await tx.produto.create({
       data: {
         empresaId,
@@ -645,16 +525,13 @@ export class ProdutosService {
         ultimoPreco: new Prisma.Decimal(entrada.custoReferencia.toFixed(4)),
       },
     });
-
     const codigo = await this.proximoCodigo(tx, empresaId);
     await this.gravarCodigo(tx, empresaId, produto.id, codigo);
-
     return tx.produto.findFirstOrThrow({
       where: { id: produto.id, empresaId },
       include: { fornecedor: { select: { aliquotaSt: true } } },
     });
   }
-
   async atualizar(
     empresaId: string,
     id: string,
@@ -664,6 +541,14 @@ export class ProdutosService {
     const atual = await this.obter(empresaId, id);
     if (dto.codigoInterno !== undefined && dto.codigoInterno !== atual.codigoInterno) {
       throw Erros.invalido('CODIGO_INTERNO_IMUTAVEL', 'O codigo interno nao pode ser alterado');
+    }
+    if (dto.fornecedorId !== undefined && dto.fornecedorId) {
+      const fornecedor = await this.prisma.fornecedor.findFirst({
+        where: { id: dto.fornecedorId, empresaId },
+      });
+      if (!fornecedor) {
+        throw Erros.naoEncontrado('FORNECEDOR_NAO_ENCONTRADO', 'Fornecedor nao encontrado');
+      }
     }
     return this.prisma.$transaction(async (tx) => {
       const produto = await tx.produto.update({
@@ -676,6 +561,7 @@ export class ProdutosService {
           ncm: dto.ncm === undefined ? undefined : dto.ncm?.replace(/\D/g, '') || null,
           nomeFiscal: dto.nomeFiscal,
           descricaoComercial: dto.descricaoComercial,
+          ...(dto.fornecedorId !== undefined ? { fornecedorId: dto.fornecedorId } : {}),
           codigoFornecedor: dto.codigoFornecedor,
           ean: dto.ean,
           cest: dto.cest,
@@ -684,6 +570,9 @@ export class ProdutosService {
           estoqueMinimo: dto.estoqueMinimo,
           controlaEstoque: dto.controlaEstoque,
           ativo: dto.ativo,
+        },
+        include: {
+          fornecedor: { select: { id: true, nome: true, nomeCurto: true, aliquotaSt: true } },
         },
       });
       if (dto.precoVenda !== undefined && dto.precoVenda !== atual.precoVenda) {
@@ -700,14 +589,16 @@ export class ProdutosService {
       return this.expor(empresaId, produto);
     });
   }
-
   async remover(
     empresaId: string,
     id: string,
-    ator?: { id: string; perfil: string } | null,
+    ator?: {
+      id: string;
+      perfil: string;
+    } | null,
   ) {
     await this.obter(empresaId, id);
-    if (ator && (await this.permissoes.empresaEcolume(empresaId))) {
+    if (ator) {
       await this.permissoes.afirmar(
         { id: ator.id, empresaId, perfil: ator.perfil },
         PermissaoComercial.EXCLUIR_PRODUTO,
@@ -725,12 +616,11 @@ export class ProdutosService {
     const produto = await this.prisma.produto.update({ where: { id }, data: { ativo: false } });
     return this.expor(empresaId, produto);
   }
-
   async entrada(empresaId: string, id: string, dto: EntradaEstoqueInput, usuarioId?: string) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT 1 FROM "produtos"
-        WHERE "id" = ${id} AND "empresaId" = ${empresaId}
+        WHERE "id" = ${id}::uuid AND "empresaId" = ${empresaId}::uuid
         FOR UPDATE
       `;
       const produto = await tx.produto.findFirst({ where: { id, empresaId } });
@@ -738,15 +628,11 @@ export class ProdutosService {
       if (!produto.controlaEstoque) {
         throw Erros.invalido('SEM_CONTROLE_ESTOQUE', 'Este produto nao controla estoque');
       }
-
-      const ecolume = await this.permissoes.empresaEcolume(empresaId);
-      const custoInformado =
-        ecolume && dto.precoUnitarioCusto !== undefined ? dto.precoUnitarioCusto : null;
+      const custoInformado = dto.precoUnitarioCusto !== undefined ? dto.precoUnitarioCusto : null;
       const custoMedioAnterior = numeroOuNulo(produto.custoMedio);
       const ultimoPrecoAnterior = numeroOuNulo(produto.ultimoPreco);
       const referenciaSaldo =
-        ecolume && dto.custoReferenciaSaldo !== undefined ? dto.custoReferenciaSaldo : null;
-
+        dto.custoReferenciaSaldo !== undefined ? dto.custoReferenciaSaldo : null;
       if (
         custoInformado != null &&
         precisaCustoReferenciaSaldo(produto.estoqueAtual, custoMedioAnterior) &&
@@ -757,7 +643,6 @@ export class ProdutosService {
           'Informe o custo de referencia do saldo existente antes de registrar a entrada com custo',
         );
       }
-
       const custos =
         custoInformado == null
           ? null
@@ -768,7 +653,6 @@ export class ProdutosService {
               precoUnitario: custoInformado,
               custoReferenciaSaldo: referenciaSaldo,
             });
-
       const saldoApos = produto.estoqueAtual + dto.quantidade;
       await tx.produto.update({
         where: { id },
@@ -822,20 +706,23 @@ export class ProdutosService {
       return this.expor(empresaId, await tx.produto.findFirstOrThrow({ where: { id } }));
     });
   }
-
   async ajuste(
     empresaId: string,
     id: string,
     dto: AjusteEstoqueInput,
-    usuario?: { id: string; perfil: string } | string,
+    usuario?:
+      | {
+          id: string;
+          perfil: string;
+        }
+      | string,
   ) {
     const usuarioId = typeof usuario === 'string' ? usuario : usuario?.id;
     const perfil = typeof usuario === 'string' ? undefined : usuario?.perfil;
-
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT 1 FROM "produtos"
-        WHERE "id" = ${id} AND "empresaId" = ${empresaId}
+        WHERE "id" = ${id}::uuid AND "empresaId" = ${empresaId}::uuid
         FOR UPDATE
       `;
       const produto = await tx.produto.findFirst({ where: { id, empresaId } });
@@ -843,28 +730,16 @@ export class ProdutosService {
       if (!produto.controlaEstoque) {
         throw Erros.invalido('SEM_CONTROLE_ESTOQUE', 'Este produto nao controla estoque');
       }
-
-      const ecolume = await this.permissoes.empresaEcolume(empresaId);
-      if (ecolume) {
-        if (!usuarioId || !perfil) {
-          throw Erros.semPermissao();
-        }
-        const ctx = await this.permissoes.resolver({ id: usuarioId, empresaId, perfil });
-        if (!possuiPermissao(ctx, PermissaoComercial.AJUSTAR_ESTOQUE)) {
-          throw Erros.semPermissao();
-        }
-        if (!dto.motivo) {
-          throw Erros.invalido('MOTIVO_OBRIGATORIO', 'Informe o motivo do ajuste');
-        }
-      } else {
-        if (dto.saldoContado === undefined) {
-          throw Erros.invalido('SALDO_CONTADO_OBRIGATORIO', 'Informe o saldo contado');
-        }
-        if (!dto.observacao || dto.observacao.trim().length < 2) {
-          throw Erros.invalido('MOTIVO_OBRIGATORIO', 'Informe o motivo do ajuste');
-        }
+      if (!usuarioId || !perfil) {
+        throw Erros.semPermissao();
       }
-
+      const ctx = await this.permissoes.resolver({ id: usuarioId, empresaId, perfil });
+      if (!possuiPermissao(ctx, PermissaoComercial.AJUSTAR_ESTOQUE)) {
+        throw Erros.semPermissao();
+      }
+      if (!dto.motivo && !(dto.observacao && dto.observacao.trim().length >= 2)) {
+        throw Erros.invalido('MOTIVO_OBRIGATORIO', 'Informe o motivo do ajuste');
+      }
       let saldoApos: number;
       if (dto.diferenca !== undefined && dto.saldoContado !== undefined) {
         const esperado = produto.estoqueAtual + dto.diferenca;
@@ -878,14 +753,11 @@ export class ProdutosService {
       } else if (dto.diferenca !== undefined) {
         saldoApos = produto.estoqueAtual + dto.diferenca;
       } else {
-        saldoApos = dto.saldoContado!;
-        if (ecolume) {
-          if (dto.saldoAnteriorEsperado === undefined) {
-            throw Erros.invalido(
-              'SALDO_ESPERADO_OBRIGATORIO',
-              'Informe o saldo anterior esperado ao ajustar pelo saldo final',
-            );
-          }
+        if (dto.saldoContado === undefined) {
+          throw Erros.invalido('SALDO_CONTADO_OBRIGATORIO', 'Informe o saldo contado');
+        }
+        saldoApos = dto.saldoContado;
+        if (dto.saldoAnteriorEsperado !== undefined) {
           if (Math.abs(dto.saldoAnteriorEsperado - produto.estoqueAtual) >= TOLERANCIA_SALDO) {
             throw Erros.conflito(
               'SALDO_DESATUALIZADO',
@@ -894,19 +766,16 @@ export class ProdutosService {
           }
         }
       }
-
       const delta = saldoApos - produto.estoqueAtual;
       if (Math.abs(delta) < TOLERANCIA_SALDO) {
         return this.expor(empresaId, produto);
       }
-
       const custoMedioAnterior = numeroOuNulo(produto.custoMedio);
       const ultimoPrecoAnterior = numeroOuNulo(produto.ultimoPreco);
       const custoInformado =
-        ecolume && delta > 0 && dto.precoUnitarioCusto !== undefined ? dto.precoUnitarioCusto : null;
+        delta > 0 && dto.precoUnitarioCusto !== undefined ? dto.precoUnitarioCusto : null;
       const referenciaSaldo =
-        ecolume && dto.custoReferenciaSaldo !== undefined ? dto.custoReferenciaSaldo : null;
-
+        dto.custoReferenciaSaldo !== undefined ? dto.custoReferenciaSaldo : null;
       if (
         custoInformado != null &&
         precisaCustoReferenciaSaldo(produto.estoqueAtual, custoMedioAnterior) &&
@@ -917,7 +786,6 @@ export class ProdutosService {
           'Informe o custo de referencia do saldo existente antes de registrar o ajuste com custo',
         );
       }
-
       const custos =
         custoInformado == null
           ? null
@@ -928,7 +796,6 @@ export class ProdutosService {
               precoUnitario: custoInformado,
               custoReferenciaSaldo: referenciaSaldo,
             });
-
       await tx.produto.update({
         where: { id },
         data: {
@@ -949,7 +816,7 @@ export class ProdutosService {
           quantidade: delta,
           saldoApos,
           observacao: dto.observacao?.trim() || null,
-          motivo: ecolume ? (dto.motivo ?? null) : null,
+          motivo: dto.motivo ?? null,
           usuarioId: usuarioId ?? null,
           precoUnitarioCusto:
             custoInformado == null ? null : new Prisma.Decimal(custoInformado.toFixed(4)),
@@ -969,7 +836,7 @@ export class ProdutosService {
         posterior: {
           estoqueAtual: saldoApos,
           quantidade: delta,
-          ...(ecolume && dto.motivo ? { motivo: dto.motivo } : {}),
+          ...(dto.motivo ? { motivo: dto.motivo } : {}),
           ...(dto.observacao?.trim() ? { observacao: dto.observacao.trim() } : {}),
           ...(custos
             ? {
@@ -984,7 +851,6 @@ export class ProdutosService {
       return this.expor(empresaId, await tx.produto.findFirstOrThrow({ where: { id } }));
     });
   }
-
   async baixarPorOrcamento(
     tx: Prisma.TransactionClient,
     empresaId: string,
@@ -997,12 +863,10 @@ export class ProdutosService {
       include: { itens: true },
     });
     if (!orcamento) return;
-
     for (const item of orcamento.itens) {
       if (!item.produtoId) continue;
       const produto = await tx.produto.findFirst({ where: { id: item.produtoId, empresaId } });
       if (!produto || !produto.controlaEstoque) continue;
-
       const saldoApos = produto.estoqueAtual - item.quantidade;
       await tx.produto.update({
         where: { id: produto.id },
@@ -1037,9 +901,8 @@ export class ProdutosService {
       });
     }
   }
-
   /**
-   * ECOL-17 — baixa pelo pedido. Saldo negativo permitido; não altera custo médio
+   * baixa pelo pedido. Saldo negativo permitido; não altera custo médio
    * nem último preço. Produtos ordenados por id para evitar deadlock.
    * Idempotente: se já houver BAIXA com este pedidoId, não baixa de novo.
    */
@@ -1051,10 +914,29 @@ export class ProdutosService {
       numero: string;
       oportunidadeId: string;
       orcamentoId: string;
-      itens: Array<{ produtoId: string | null; quantidade: number; nome: string; ordem: number }>;
+      itens: Array<{
+        produtoId: string | null;
+        quantidade: number;
+        nome: string;
+        ordem: number;
+      }>;
     },
     usuarioId?: string | null,
-  ): Promise<{ separacao: Array<{ produtoId: string; nome: string; quantidade: number; ordem: number; saldoApos: number }>; compra: Array<{ produtoId: string; nome: string; quantidadeFalta: number; ordem: number }> }> {
+  ): Promise<{
+    separacao: Array<{
+      produtoId: string;
+      nome: string;
+      quantidade: number;
+      ordem: number;
+      saldoApos: number;
+    }>;
+    compra: Array<{
+      produtoId: string;
+      nome: string;
+      quantidadeFalta: number;
+      ordem: number;
+    }>;
+  }> {
     const jaBaixou = await tx.movimentacaoEstoque.findFirst({
       where: { empresaId, pedidoId: pedido.id, tipo: TipoMovimentacaoEstoque.BAIXA },
       select: { id: true },
@@ -1062,8 +944,14 @@ export class ProdutosService {
     if (jaBaixou) {
       return { separacao: [], compra: [] };
     }
-
-    const agregados = new Map<string, { quantidade: number; nome: string; ordem: number }>();
+    const agregados = new Map<
+      string,
+      {
+        quantidade: number;
+        nome: string;
+        ordem: number;
+      }
+    >();
     for (const item of pedido.itens) {
       if (!item.produtoId) continue;
       const atual = agregados.get(item.produtoId);
@@ -1078,7 +966,6 @@ export class ProdutosService {
         });
       }
     }
-
     const ids = [...agregados.keys()].sort();
     const separacao: Array<{
       produtoId: string;
@@ -1093,17 +980,15 @@ export class ProdutosService {
       quantidadeFalta: number;
       ordem: number;
     }> = [];
-
     for (const produtoId of ids) {
       await tx.$executeRaw`
         SELECT 1 FROM "produtos"
-        WHERE "id" = ${produtoId} AND "empresaId" = ${empresaId}
+        WHERE "id" = ${produtoId}::uuid AND "empresaId" = ${empresaId}::uuid
         FOR UPDATE
       `;
       const produto = await tx.produto.findFirst({ where: { id: produtoId, empresaId } });
       const agg = agregados.get(produtoId)!;
       if (!produto || !produto.controlaEstoque) continue;
-
       const saldoAnterior = produto.estoqueAtual;
       const saldoApos = saldoAnterior - agg.quantidade;
       await tx.produto.update({
@@ -1139,7 +1024,6 @@ export class ProdutosService {
           oportunidadeId: pedido.oportunidadeId,
         },
       });
-
       separacao.push({
         produtoId: produto.id,
         nome: agg.nome || produto.nome,
@@ -1156,20 +1040,25 @@ export class ProdutosService {
         });
       }
     }
-
     return { separacao, compra };
   }
-
   /**
-   * ECOL-18 — estorno das BAIXAs reais do pedido (não recalcula pelo cadastro).
+   * estorno das BAIXAs reais do pedido (não recalcula pelo cadastro).
    * ENTRADA sem alterar custo médio / último preço. Idempotente por motivo ESTORNO_PEDIDO.
    */
   async estornarPorPedido(
     tx: Prisma.TransactionClient,
     empresaId: string,
-    pedido: { id: string; numero: string; oportunidadeId: string; orcamentoId: string },
+    pedido: {
+      id: string;
+      numero: string;
+      oportunidadeId: string;
+      orcamentoId: string;
+    },
     usuarioId?: string | null,
-  ): Promise<{ estornos: number }> {
+  ): Promise<{
+    estornos: number;
+  }> {
     const jaEstornou = await tx.movimentacaoEstoque.findFirst({
       where: {
         empresaId,
@@ -1182,7 +1071,6 @@ export class ProdutosService {
     if (jaEstornou) {
       return { estornos: 0 };
     }
-
     const baixas = await tx.movimentacaoEstoque.findMany({
       where: {
         empresaId,
@@ -1192,24 +1080,21 @@ export class ProdutosService {
       orderBy: [{ produtoId: 'asc' }, { criadoEm: 'asc' }],
     });
     if (baixas.length === 0) return { estornos: 0 };
-
     const porProduto = new Map<string, number>();
     for (const b of baixas) {
       porProduto.set(b.produtoId, (porProduto.get(b.produtoId) ?? 0) + b.quantidade);
     }
     const ids = [...porProduto.keys()].sort();
     let estornos = 0;
-
     for (const produtoId of ids) {
       const quantidade = porProduto.get(produtoId)!;
       await tx.$executeRaw`
         SELECT 1 FROM "produtos"
-        WHERE "id" = ${produtoId} AND "empresaId" = ${empresaId}
+        WHERE "id" = ${produtoId}::uuid AND "empresaId" = ${empresaId}::uuid
         FOR UPDATE
       `;
       const produto = await tx.produto.findFirst({ where: { id: produtoId, empresaId } });
       if (!produto) continue;
-
       const saldoAnterior = produto.estoqueAtual;
       const saldoApos = saldoAnterior + quantidade;
       await tx.produto.update({
@@ -1247,18 +1132,9 @@ export class ProdutosService {
       });
       estornos += 1;
     }
-
     return { estornos };
   }
-
   async reconciliar(empresaId: string) {
-    if (!(await this.permissoes.empresaEcolume(empresaId))) {
-      throw Erros.naoEncontrado(
-        'RECONCILIACAO_INDISPONIVEL',
-        'A reconciliacao de estoque nao esta disponivel para esta empresa',
-      );
-    }
-
     const produtos = await this.prisma.produto.findMany({
       where: { empresaId },
       select: { id: true, sku: true, codigoInterno: true, estoqueAtual: true },
@@ -1269,14 +1145,12 @@ export class ProdutosService {
       where: { empresaId },
       _sum: { quantidade: true },
     });
-
     const saldoPorProduto = new Map<string, number>();
     for (const grupo of grupos) {
       const quantidade = grupo._sum.quantidade ?? 0;
       const efeito = efeitoNoSaldo(grupo.tipo, quantidade);
       saldoPorProduto.set(grupo.produtoId, (saldoPorProduto.get(grupo.produtoId) ?? 0) + efeito);
     }
-
     return {
       itens: produtos.map((produto) => {
         const saldoMovimentacoes = saldoPorProduto.get(produto.id) ?? 0;

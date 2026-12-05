@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ModeloPagamentoPedido, StatusPagamentoPedido } from '@arcco/contratos';
 import { arredondarDinheiro, montarLinhasPagamento } from './pagamentos-pedido';
 
-describe('ECOL-17 modelos de pagamento §11.4', () => {
+describe('modelos de pagamento §11.4', () => {
   const total = 1642.56;
 
   it('Pix à vista RECEBIDO', () => {

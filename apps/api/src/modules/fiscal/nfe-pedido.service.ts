@@ -2,11 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   cartaCorrecaoNfSchema,
-  ChaveEtapaSistema,
   digitosDoc,
   enviarEmailNfSchema,
   redigirSegredos,
-  FaseKanbanPedido,
   lerParametrosFiscais,
   parametrosFiscaisCompletos,
   PermissaoComercial,
@@ -14,7 +12,6 @@ import {
   StatusNotaFiscal,
   StatusPedido,
   TipoAuditoria,
-  TipoChecklistPedido,
   type emitirNfPedidoSchema,
   type PendenciaFiscal,
 } from '@arcco/contratos';
@@ -68,9 +65,6 @@ export class NfePedidoService {
   }
 
   private async exigirPermissaoFiscal(ator: Ator, chave: PermissaoComercial) {
-    if (!(await this.permissoes.empresaEcolume(ator.empresaId))) {
-      throw Erros.invalido('NFE_PEDIDO_INDISPONIVEL', 'Emissao de NF-e do pedido so na ECOLUME');
-    }
     const ctx = await this.permissoes.resolver(ator);
     if (!possuiPermissao(ctx, chave)) {
       throw Erros.semPermissao();
@@ -130,15 +124,13 @@ export class NfePedidoService {
     if (this.focus.configurado() && !parametrosFiscaisCompletos(params)) {
       throw Erros.invalido(
         'EMISSAO_BLOQUEADA_P3',
-        'Parametros fiscais (regime, CFOP, CSOSN/CST, natureza) nao definidos — pendencia P3/ECOL-02',
+        'Parametros fiscais (regime, CFOP, CSOSN/CST, natureza) nao definidos — pendencia P3/',
         { parametrosFiscais: params },
       );
     }
 
     const prefix = carregarEnv().FOCUS_NFE_REF_PREFIX || 'arcco';
-    const ref =
-      dto.idempotencyKey?.trim() ||
-      `${prefix}-ped-${pedidoId.slice(0, 8)}-${Date.now()}`;
+    const ref = dto.idempotencyKey?.trim() || `${prefix}-ped-${pedidoId.slice(0, 8)}-${Date.now()}`;
 
     // Idempotência: mesma ref já existe
     const existente = await this.prisma.notaFiscal.findFirst({
@@ -169,9 +161,7 @@ export class NfePedidoService {
           'ITEM_AVULSO_FISCAL',
         ]);
         const bloqueantes = pendencias.filter(
-          (p) =>
-            !avisos.has(p.codigo) &&
-            (!p.itemPedidoId || selecionados.has(p.itemPedidoId)),
+          (p) => !avisos.has(p.codigo) && (!p.itemPedidoId || selecionados.has(p.itemPedidoId)),
         );
         if (bloqueantes.length) {
           throw Erros.invalido('VALIDACAO_FISCAL', 'Ha pendencias fiscais cadastrais', {
@@ -235,7 +225,10 @@ export class NfePedidoService {
           linhas.push({
             item,
             qtd: sel.quantidade,
-            descricao: (sel.descricao?.trim() || item.produto?.nomeFiscal || item.nome).slice(0, 120),
+            descricao: (sel.descricao?.trim() || item.produto?.nomeFiscal || item.nome).slice(
+              0,
+              120,
+            ),
             ncm,
             cest,
             origemFiscal,
@@ -267,7 +260,11 @@ export class NfePedidoService {
           enderecoDest: endCli,
           itens: linhas.map((l, idx) => ({
             numero: idx + 1,
-            codigo: l.item.codigoInterno || l.item.produto?.codigoInterno || l.item.produtoId || `I${idx + 1}`,
+            codigo:
+              l.item.codigoInterno ||
+              l.item.produto?.codigoInterno ||
+              l.item.produtoId ||
+              `I${idx + 1}`,
             descricao: l.descricao,
             ncm: l.ncm,
             cest: l.cest ?? undefined,
@@ -384,7 +381,6 @@ export class NfePedidoService {
         },
         include: { itens: true },
       });
-      if (nf.pedidoId) await this.sincronizarChecklistNf(empresaId, nf.pedidoId, ator.id);
       await this.auditoria.registrar(this.prisma, {
         empresaId,
         usuarioId: ator.id,
@@ -411,16 +407,11 @@ export class NfePedidoService {
   }
 
   /**
-   * ECOL-28b — Carta de correção (CC-e) via Focus (síncrono, 15–1000 chars, até 20 por NF-e).
+   * Carta de correção (CC-e) via Focus (síncrono, 15–1000 chars, até 20 por NF-e).
    * Sem token: evento mock (`mock: true`), sem validade na Sefaz.
    * A chamada ao emissor ocorre sob advisory lock da nota para serializar a sequência do evento.
    */
-  async cartaCorrecao(
-    empresaId: string,
-    notaId: string,
-    dto: { correcao: string },
-    ator: Ator,
-  ) {
+  async cartaCorrecao(empresaId: string, notaId: string, dto: { correcao: string }, ator: Ator) {
     await this.exigirPermissaoFiscal(ator, PermissaoComercial.CARTA_CORRECAO);
     const parse = cartaCorrecaoNfSchema.safeParse(dto);
     if (!parse.success) {
@@ -481,9 +472,7 @@ export class NfePedidoService {
           !envio.mock && Number.isInteger(seqFocus) && seqFocus > 0 ? seqFocus : autorizadas + 1;
         const mensagem =
           falhaRede ??
-          String(
-            envio.body.mensagem_sefaz ?? envio.body.mensagem ?? envio.body.status_sefaz ?? '',
-          );
+          String(envio.body.mensagem_sefaz ?? envio.body.mensagem ?? envio.body.status_sefaz ?? '');
 
         const evento = await tx.eventoNotaFiscal.create({
           data: {
@@ -533,15 +522,10 @@ export class NfePedidoService {
   }
 
   /**
-   * ECOL-28b — reenvio de DANFE/XML por e-mail via Focus (agendado, assíncrono).
+   * reenvio de DANFE/XML por e-mail via Focus (agendado, assíncrono).
    * Sem token: evento AGENDADO com `mock: true` e nenhum e-mail real é enviado.
    */
-  async enviarEmailDanfe(
-    empresaId: string,
-    notaId: string,
-    dto: { emails: string[] },
-    ator: Ator,
-  ) {
+  async enviarEmailDanfe(empresaId: string, notaId: string, dto: { emails: string[] }, ator: Ator) {
     await this.exigirEmitir(ator);
     const parse = enviarEmailNfSchema.safeParse(dto);
     if (!parse.success) {
@@ -613,7 +597,7 @@ export class NfePedidoService {
     };
   }
 
-  /** ECOL-28b — situação de homologação/emissão (sem segredos). */
+  /** situação de homologação/emissão (sem segredos). */
   async statusHomologacao(empresaId: string, ator: Ator) {
     await this.exigirLeituraFiscal({ ...ator, empresaId });
     const params = await this.paramsFiscais(empresaId);
@@ -658,13 +642,11 @@ export class NfePedidoService {
     });
   }
 
-  private async exigirLeituraFiscal(ator: Ator) {
-    if (!(await this.permissoes.empresaEcolume(ator.empresaId))) {
-      throw Erros.invalido('NFE_PEDIDO_INDISPONIVEL', 'Tela Fiscal so na ECOLUME');
-    }
+  private async exigirLeituraFiscal(_ator: Ator) {
+    /* Fiscal disponível para todas as empresas. */
   }
 
-  /** ECOL-25 — NF-e de saída da empresa (pedido). */
+  /** NF-e de saída da empresa (pedido). */
   async listarEmitidas(empresaId: string, ator: Ator) {
     await this.exigirLeituraFiscal({ ...ator, empresaId });
     const notas = await this.prisma.notaFiscal.findMany({
@@ -689,9 +671,7 @@ export class NfePedidoService {
       const payload = (nf.payloadEnvio ?? {}) as Record<string, unknown>;
       const valorPayload =
         typeof payload.valor_total === 'number' ? payload.valor_total : valorItens;
-      const mock = Boolean(
-        (nf.respostaFocus as { _mock?: boolean } | null)?._mock,
-      );
+      const mock = Boolean((nf.respostaFocus as { _mock?: boolean } | null)?._mock);
       return {
         id: nf.id,
         pedidoId: nf.pedidoId,
@@ -734,14 +714,13 @@ export class NfePedidoService {
   }
 
   /**
-   * ECOL-25 — pedidos com saldo a faturar.
-   * Reusa reserva PROCESSANDO+AUTORIZADA da ECOL-24 (sem segunda regra).
+   * pedidos com saldo a faturar.
+   * Reusa reserva PROCESSANDO+AUTORIZADA da (sem segunda regra).
    */
   async listarPendentesEmissao(empresaId: string, ator: Ator) {
     await this.exigirLeituraFiscal({ ...ator, empresaId });
     const params = await this.paramsFiscais(empresaId);
-    const emissaoRealHabilitada =
-      parametrosFiscaisCompletos(params) && this.focus.configurado();
+    const emissaoRealHabilitada = parametrosFiscaisCompletos(params) && this.focus.configurado();
 
     const pedidos = await this.prisma.pedido.findMany({
       where: {
@@ -831,11 +810,7 @@ export class NfePedidoService {
     return pedido;
   }
 
-  private carregarPedidoTx(
-    tx: Prisma.TransactionClient,
-    empresaId: string,
-    pedidoId: string,
-  ) {
+  private carregarPedidoTx(tx: Prisma.TransactionClient, empresaId: string, pedidoId: string) {
     return tx.pedido.findFirstOrThrow({
       where: { id: pedidoId, empresaId },
       include: {
@@ -991,7 +966,7 @@ export class NfePedidoService {
         pendencias.push({
           codigo: 'ITEM_AVULSO_FISCAL',
           campo: 'ncm',
-          mensagem: `Item avulso "${item.nome}" exige dados fiscais (NCM etc.) antes da emissao — cadastre produto ou complete na ECOL-02/P3`,
+          mensagem: `Item avulso "${item.nome}" exige dados fiscais (NCM etc.) antes da emissao — cadastre produto ou complete na /P3`,
           onde: `Pedido ${pedido.numero}`,
           itemPedidoId: item.id,
         });
@@ -1026,7 +1001,7 @@ export class NfePedidoService {
         campo: 'parametrosFiscais',
         mensagem:
           'Regime, CFOP, CSOSN/CST e natureza nao definidos (P3). Emissao real bloqueada; mock estrutural permitido sem token Focus.',
-        onde: 'ECOL-02 / contador (P3)',
+        onde: '/ contador (P3)',
       });
     }
 
@@ -1035,7 +1010,7 @@ export class NfePedidoService {
         codigo: 'CERTIFICADO_TOKEN',
         campo: 'FOCUS_NFE_TOKEN',
         mensagem: 'Token Focus / certificado nao configurado — apenas mock local',
-        onde: 'Ambiente servidor (segredo; ECOL-02/P3)',
+        onde: 'Ambiente servidor (segredo; /P3)',
       });
     }
 
@@ -1122,9 +1097,7 @@ export class NfePedidoService {
         unidade_tributavel: item.unidade.slice(0, 6).toUpperCase(),
         quantidade_tributavel: item.quantidade,
         valor_unitario_tributavel: Number(item.valorUnitario.toFixed(4)),
-        ...(item.origem != null && item.origem !== ''
-          ? { icms_origem: Number(item.origem) }
-          : {}),
+        ...(item.origem != null && item.origem !== '' ? { icms_origem: Number(item.origem) } : {}),
         ...(csosn
           ? { icms_situacao_tributaria: csosn }
           : cst
@@ -1134,7 +1107,7 @@ export class NfePedidoService {
       valor_produtos: Number(entrada.valorTotal.toFixed(2)),
       valor_total: Number(entrada.valorTotal.toFixed(2)),
       modalidade_frete: 9,
-      _ecolume: true,
+      _comercial: true,
       // Texto do contador (P3). Só envia se informações complementares existirem;
       // tratamentoSt entra como texto adicional (sem inventar códigos tributários).
       ...(informacoesAdicionais
@@ -1177,9 +1150,7 @@ export class NfePedidoService {
     let arquivoXmlId: string | undefined;
     let arquivoPdfId: string | undefined;
     if (!mock && status === StatusNotaFiscal.AUTORIZADA) {
-      const xmlPath = body.caminho_xml_nota_fiscal
-        ? String(body.caminho_xml_nota_fiscal)
-        : '';
+      const xmlPath = body.caminho_xml_nota_fiscal ? String(body.caminho_xml_nota_fiscal) : '';
       const pdfPath = body.caminho_danfe ? String(body.caminho_danfe) : '';
       if (xmlPath) {
         const buf = await this.focus.baixarArquivo(xmlPath);
@@ -1253,99 +1224,6 @@ export class NfePedidoService {
       return atualizada;
     });
 
-    if (anterior?.pedidoId) {
-      await this.sincronizarChecklistNf(empresaId, anterior.pedidoId, usuarioId ?? null);
-    }
     return nota;
-  }
-
-  /** Cobertura 100% autorizada → checklist NF; reabre se cancelar. */
-  async sincronizarChecklistNf(
-    empresaId: string,
-    pedidoId: string,
-    usuarioId: string | null,
-  ) {
-    const pedido = await this.prisma.pedido.findFirst({
-      where: { id: pedidoId, empresaId },
-      include: { itens: true, checklist: true },
-    });
-    if (!pedido) return;
-
-    const disponivel = await this.quantidadesDisponiveis(empresaId, pedidoId);
-    // Cobertura integral = nada disponível considerando só AUTORIZADA
-    const autorizados = await this.prisma.itemNotaFiscal.groupBy({
-      by: ['itemPedidoId'],
-      where: {
-        empresaId,
-        itemPedidoId: { not: null },
-        nota: { pedidoId, status: StatusNotaFiscal.AUTORIZADA },
-      },
-      _sum: { quantidade: true },
-    });
-    let coberturaTotal = true;
-    for (const item of pedido.itens) {
-      const fat = autorizados.find((a) => a.itemPedidoId === item.id);
-      const q = fat?._sum.quantidade ? Number(fat._sum.quantidade) : 0;
-      if (q + 1e-9 < item.quantidade) {
-        coberturaTotal = false;
-        break;
-      }
-    }
-    void disponivel;
-
-    const nfItem = pedido.checklist.find((c) => c.tipo === TipoChecklistPedido.NF_EMITIDA);
-    if (!nfItem || !nfItem.aplicavel) return;
-
-    await this.prisma.$transaction(async (tx) => {
-      if (coberturaTotal && !nfItem.concluido) {
-        await tx.checklistItemPedido.update({
-          where: { id: nfItem.id },
-          data: { concluido: true, concluidoEm: new Date(), usuarioId },
-        });
-      } else if (!coberturaTotal && nfItem.concluido) {
-        await tx.checklistItemPedido.update({
-          where: { id: nfItem.id },
-          data: { concluido: false, concluidoEm: null, usuarioId },
-        });
-      }
-
-      const checklist = await tx.checklistItemPedido.findMany({ where: { pedidoId } });
-      const aplicaveis = checklist.filter((c) => c.aplicavel);
-      const completo = aplicaveis.length > 0 && aplicaveis.every((c) => c.concluido);
-      const ped = await tx.pedido.findFirstOrThrow({ where: { id: pedidoId } });
-      if (completo && ped.status !== StatusPedido.FINALIZADO) {
-        await tx.pedido.update({
-          where: { id: pedidoId },
-          data: { status: StatusPedido.FINALIZADO, finalizadoEm: new Date() },
-        });
-        await tx.historicoFasePedido.create({
-          data: {
-            empresaId,
-            pedidoId,
-            faseAnterior: ped.faseKanban,
-            faseNova: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-            origem: 'CHECKLIST',
-            usuarioId,
-            motivo: 'Checklist 100% (NF autorizada)',
-          },
-        });
-      } else if (!completo && ped.status === StatusPedido.FINALIZADO) {
-        await tx.pedido.update({
-          where: { id: pedidoId },
-          data: { status: StatusPedido.CONFIRMADO, finalizadoEm: null },
-        });
-        await tx.historicoFasePedido.create({
-          data: {
-            empresaId,
-            pedidoId,
-            faseAnterior: ChaveEtapaSistema.PEDIDO_FINALIZADO,
-            faseNova: ped.faseKanban || FaseKanbanPedido.ENTREGUE,
-            origem: 'CHECKLIST',
-            usuarioId,
-            motivo: 'Checklist reaberto (NF)',
-          },
-        });
-      }
-    });
   }
 }

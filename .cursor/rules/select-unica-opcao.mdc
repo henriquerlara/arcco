@@ -1,0 +1,16 @@
+---
+description: Select com uma opção não abre dropdown
+globs: apps/web/**/*.{vue,ts}
+alwaysApply: false
+---
+
+# Select com opção única
+
+O componente [`Select.vue`](apps/web/src/components/ui/Select.vue) já trata isso:
+
+- Se `opcoes.length === 1`: renderiza valor fixo (sem chevron, sem lista).
+- Sincroniza `modelValue` automaticamente com essa única opção.
+
+Não invente dropdown/Select quando a lista só tem um item. Monte `opcoes` dinamicamente; o UI se adapta.
+
+Se houver placeholder vazio (“Todos” / “Selecione”) + um valor real, são **2** opções — o dropdown continua (há escolha).

@@ -1,9 +1,9 @@
 /**
- * Fórmula da seção 10.4 (ECOL-13).
+ * Fórmula da seção 10.4 ().
  * Cálculo em precisão decimal via string/inteiros; arredonda o preço unitário
  * a 2 casas só após a multiplicação completa.
  *
- * Nota: custo médio interno tem 4 casas (ECOL-05). O exemplo oficial “113,33”
+ * Nota: custo médio interno tem 4 casas (). O exemplo oficial “113,33”
  * usa base já arredondada a 2 casas → R$ 259,30. Com 113,3333 (4 casas)
  * o resultado arredondado a 2 casas pode diferir em R$ 0,01.
  */
@@ -68,12 +68,17 @@ export function calcularPrecoUnitarioLinha(entrada: {
   margem?: number | null;
 }): number | null {
   if (entrada.custoBase == null || !Number.isFinite(Number(entrada.custoBase))) return null;
-  if (entrada.margem == null || !Number.isFinite(Number(entrada.margem)) || Number(entrada.margem) <= 0) {
+  if (
+    entrada.margem == null ||
+    !Number.isFinite(Number(entrada.margem)) ||
+    Number(entrada.margem) <= 0
+  ) {
     return null;
   }
-  const ipi = entrada.ipiPercentual != null && Number.isFinite(Number(entrada.ipiPercentual))
-    ? Number(entrada.ipiPercentual)
-    : 0;
+  const ipi =
+    entrada.ipiPercentual != null && Number.isFinite(Number(entrada.ipiPercentual))
+      ? Number(entrada.ipiPercentual)
+      : 0;
   const st =
     entrada.stPercentual != null && Number.isFinite(Number(entrada.stPercentual))
       ? Number(entrada.stPercentual)
@@ -104,9 +109,10 @@ export function calcularMargemEfetiva(entrada: {
 }): number | null {
   if (entrada.custoBase == null || !Number.isFinite(Number(entrada.custoBase))) return null;
   if (Number(entrada.custoBase) <= 0) return null;
-  const ipi = entrada.ipiPercentual != null && Number.isFinite(Number(entrada.ipiPercentual))
-    ? Number(entrada.ipiPercentual)
-    : 0;
+  const ipi =
+    entrada.ipiPercentual != null && Number.isFinite(Number(entrada.ipiPercentual))
+      ? Number(entrada.ipiPercentual)
+      : 0;
   const st =
     entrada.stPercentual != null && Number.isFinite(Number(entrada.stPercentual))
       ? Number(entrada.stPercentual)
@@ -117,14 +123,18 @@ export function calcularMargemEfetiva(entrada: {
   const denom = custo * fIpi * fSt; // escala 24
   if (denom <= 0n) return null;
   const preco = paraEscala(entrada.precoUnitario, 8);
-  // margem = preco / (custo×ipi×st) = preco×10^16 / denom_em_escala_24... 
+  // margem = preco / (custo×ipi×st) = preco×10^16 / denom_em_escala_24...
   // denom tem escala 24; preco escala 8 → quociente escala 8-24 = -16 → multiplicar por 10^16 para escala 0, depois 4 casas
   const numer = preco * 10n ** 20n; // para 4 casas no resultado: +4
   const margemEscala4 = (numer + denom / 2n) / denom;
   return deEscala(margemEscala4, 4);
 }
 
-export function calcularTotalLinha(quantidade: number, precoUnitario: number, descontoLinha = 0): number {
+export function calcularTotalLinha(
+  quantidade: number,
+  precoUnitario: number,
+  descontoLinha = 0,
+): number {
   const q = paraEscala(quantidade, 4);
   const p = paraEscala(precoUnitario, 2);
   // q*p / 10^4 → escala 2; depois subtrai desconto

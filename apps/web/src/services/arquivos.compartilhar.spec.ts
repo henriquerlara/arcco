@@ -31,7 +31,7 @@ function stubDom() {
   return { click, anchor };
 }
 
-describe('ECOL-14 compartilhar PDF', () => {
+describe('compartilhar PDF', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.unstubAllGlobals();

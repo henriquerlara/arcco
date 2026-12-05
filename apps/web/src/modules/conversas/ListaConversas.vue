@@ -5,7 +5,6 @@ import Badge from '@/components/ui/Badge.vue';
 import Skeleton from '@/components/compartilhados/Skeleton.vue';
 import { iniciais, tempoRelativo, formatarTelefone } from '@/composables/formatadores';
 import { cn } from '@/composables/cn';
-
 const ROTULO_INTENCAO: Record<string, string> = {
   VENDAS: 'Vendas',
   NOVO_ORCAMENTO: 'Novo orçamento',
@@ -20,19 +19,18 @@ const ROTULO_INTENCAO: Record<string, string> = {
   ACOMPANHAR_SOLICITACAO: 'Acompanhar',
   OUTRO: 'Outro',
 };
-
 function rotuloIntencao(valor?: string | null): string | null {
   if (!valor) return null;
   return ROTULO_INTENCAO[valor] ?? valor;
 }
-
 defineProps<{
   conversas: Conversa[];
   selecionadaId?: string | null;
   carregando?: boolean;
 }>();
-
-const emit = defineEmits<{ (e: 'selecionar', id: string): void }>();
+const emit = defineEmits<{
+  (e: 'selecionar', id: string): void;
+}>();
 </script>
 
 <template>
@@ -44,17 +42,16 @@ const emit = defineEmits<{ (e: 'selecionar', id: string): void }>();
           <Skeleton class="h-3.5 w-32" />
           <Skeleton class="h-3 w-48" />
         </div>
-      </div>
-    </template>
-
-    <button
+      </div> </template
+    ><button
       v-for="conversa in conversas"
       v-else
       :key="conversa.id"
       :class="
         cn(
           'relative flex w-full items-start gap-3 p-3.5 text-left transition-colors hover:bg-marfim/60',
-          selecionadaId === conversa.id && 'bg-marfim before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:bg-carvao',
+          selecionadaId === conversa.id &&
+            'bg-marfim before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:bg-carvao',
         )
       "
       @click="emit('selecionar', conversa.id)"
@@ -76,7 +73,9 @@ const emit = defineEmits<{ (e: 'selecionar', id: string): void }>();
       <div class="min-w-0 flex-1">
         <div class="flex items-center justify-between gap-2">
           <p class="truncate text-sm font-medium text-texto">
-            {{ conversa.nomeExibicao ?? conversa.contato?.nome ?? formatarTelefone(conversa.telefone) }}
+            {{
+              conversa.nomeExibicao ?? conversa.contato?.nome ?? formatarTelefone(conversa.telefone)
+            }}
           </p>
           <span class="shrink-0 text-[11px] text-texto-secundario">
             {{ tempoRelativo(conversa.ultimaMensagemEm) }}
@@ -88,7 +87,10 @@ const emit = defineEmits<{ (e: 'selecionar', id: string): void }>();
         <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
           <BadgeStatus familia="statusConversa" :valor="conversa.status" />
           <BadgeStatus familia="modoAtendimento" :valor="conversa.modo" />
-          <Badge v-if="rotuloIntencao(conversa.intencaoAtual ?? conversa.intencao)" variante="neutro">
+          <Badge
+            v-if="rotuloIntencao(conversa.intencaoAtual ?? conversa.intencao)"
+            variante="neutro"
+          >
             {{ rotuloIntencao(conversa.intencaoAtual ?? conversa.intencao) }}
           </Badge>
         </div>

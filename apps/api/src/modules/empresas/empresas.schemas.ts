@@ -42,7 +42,7 @@ const motivoPerdaSchema = z.object({
   exigeDescricao: z.boolean().default(false),
 });
 
-/** ECOL-02 — parâmetros comerciais (sem segredos de certificado/token). */
+/** parâmetros comerciais (sem segredos de certificado/token). */
 export const atualizarParametrosComerciaisSchema = z.object({
   diasOrcamentoSemMovimentacao: z.number().int().min(1).max(90).optional(),
   diasChecklistPendente: z.number().int().min(1).max(90).optional(),
@@ -51,10 +51,7 @@ export const atualizarParametrosComerciaisSchema = z.object({
   margemPadraoGlobal: z.number().positive().max(100).nullable().optional(),
   validadeOrcamentoDias: z.number().int().min(1).max(365).nullable().optional(),
   descontoMaximoPercentual: z.number().min(0).max(100).nullable().optional(),
-  modelosPagamentoHabilitados: z
-    .array(z.nativeEnum(ModeloPagamentoPedido))
-    .min(1)
-    .optional(),
+  modelosPagamentoHabilitados: z.array(z.nativeEnum(ModeloPagamentoPedido)).min(1).optional(),
   motivosPerda: z.array(motivoPerdaSchema).min(1).max(40).optional(),
   regimeTributario: z.string().trim().max(40).nullable().optional(),
   naturezaOperacao: z.string().trim().max(120).nullable().optional(),

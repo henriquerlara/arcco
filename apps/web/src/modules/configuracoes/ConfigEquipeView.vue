@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { Plus, KeyRound, UserX, Shield } from 'lucide-vue-next';
-import { PERFIL_ROTULOS, PerfilUsuario, PersonalizacaoComercial } from '@arcco/contratos';
+import { PERFIL_ROTULOS, PerfilUsuario } from '@arcco/contratos';
 import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import NavConfiguracoes from './NavConfiguracoes.vue';
 import TabelaDados, { type ColunaTabela } from '@/components/compartilhados/TabelaDados.vue';
@@ -18,11 +18,12 @@ import type { Usuario } from '@/types';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { iniciais } from '@/composables/formatadores';
-
+import { rotuloPermissaoComercial } from '@/composables/rotulos';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 const auth = useAutenticacaoStore();
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
-
 const formAberto = ref(false);
 const permAberto = ref(false);
 const salvando = ref(false);
@@ -30,76 +31,62 @@ const usuarioPerm = ref<Usuario | null>(null);
 const chavesSel = ref<string[]>([]);
 const nomeConjunto = ref('');
 const conjuntoAplicar = ref('');
-
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-const ehAdmin = computed(() => auth.temPerfil(PerfilUsuario.PROPRIETARIO));
-
+const ehAdmin = computed(() => auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR));
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: ['equipe'],
   queryFn: () => servicoEquipe.listar(),
 });
-
 const { data: catalogo } = useQuery({
   queryKey: ['permissoes-catalogo'],
   queryFn: () => servicoEquipe.catalogoPermissoes(),
-  enabled: ecolume,
+  enabled: true,
 });
-
 const { data: conjuntos, refetch: refetchConjuntos } = useQuery({
   queryKey: ['permissoes-conjuntos'],
   queryFn: () => servicoEquipe.listarConjuntos(),
-  enabled: computed(() => ecolume.value && ehAdmin.value),
+  enabled: computed(() => ehAdmin.value),
 });
-
 const opcoesPerfil = [
   { valor: PerfilUsuario.GESTOR, rotulo: PERFIL_ROTULOS.GESTOR },
   { valor: PerfilUsuario.VENDEDOR, rotulo: PERFIL_ROTULOS.VENDEDOR },
   { valor: PerfilUsuario.ATENDENTE, rotulo: PERFIL_ROTULOS.ATENDENTE },
 ];
-
 const colunas = computed<ColunaTabela[]>(() => {
   const base: ColunaTabela[] = [
     { chave: 'nome', rotulo: 'Nome' },
     { chave: 'perfil', rotulo: 'Perfil' },
     { chave: 'situacao', rotulo: 'Situação' },
   ];
-  if (ecolume.value) base.push({ chave: 'permissoes', rotulo: 'Permissões' });
+  base.push({ chave: 'permissoes', rotulo: 'Permissões' });
   base.push({ chave: 'acoes', rotulo: '', alinhamento: 'direita' });
   return base;
 });
-
 const form = reactive({
   nome: '',
   email: '',
   senhaTemporaria: '',
   perfil: PerfilUsuario.VENDEDOR as string,
 });
-const erros = reactive<Record<string, string>>({});
-
+const erros = criarErrosFormulario();
+const errosPerm = criarErrosFormulario();
 const linhas = computed(() => data.value ?? []);
-
 const opcoesConjuntos = computed(() =>
   (conjuntos.value ?? []).map((c) => ({ valor: c.id, rotulo: c.nome })),
 );
-
 function abrirNovo() {
   form.nome = '';
   form.email = '';
   form.senhaTemporaria = '';
   form.perfil = PerfilUsuario.VENDEDOR;
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   formAberto.value = true;
 }
-
 async function criar() {
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   if (form.nome.trim().length < 2) erros.nome = 'Informe o nome';
   if (!/^\S+@\S+\.\S+$/.test(form.email)) erros.email = 'E-mail inválido';
   if (form.senhaTemporaria.length < 8) erros.senhaTemporaria = 'Mínimo de 8 caracteres';
-  if (Object.keys(erros).length) return;
-
+  if (temErros(erros)) return;
   salvando.value = true;
   try {
     await servicoEquipe.criar({ ...form });
@@ -112,7 +99,6 @@ async function criar() {
     salvando.value = false;
   }
 }
-
 async function redefinir(usuario: Usuario) {
   const senha = `Arcco@${Math.floor(1000 + Math.random() * 9000)}`;
   try {
@@ -122,7 +108,6 @@ async function redefinir(usuario: Usuario) {
     notificarErro(e);
   }
 }
-
 async function desativar(usuario: Usuario) {
   try {
     await servicoEquipe.desativar(usuario.id);
@@ -132,30 +117,28 @@ async function desativar(usuario: Usuario) {
     notificarErro(e);
   }
 }
-
 async function abrirPermissoes(usuario: Usuario) {
   if (usuario.perfil === PerfilUsuario.PROPRIETARIO) {
-    sucesso('Administrador', 'Acesso total automático — permissões individuais não se aplicam.');
+    sucesso('Proprietário', 'Acesso automático aos módulos ligados da empresa.');
     return;
   }
   try {
     const det = await servicoEquipe.permissoesUsuario(usuario.id);
     usuarioPerm.value = usuario;
-    chavesSel.value = [...det.concedidas];
+    chavesSel.value = det.concedidas.filter((c) => catalogo.value?.chaves.includes(c));
     conjuntoAplicar.value = det.ultimoConjuntoId ?? '';
     nomeConjunto.value = '';
+    limparErros(errosPerm);
     permAberto.value = true;
   } catch (e) {
     notificarErro(e);
   }
 }
-
 function toggleChave(chave: string) {
   const i = chavesSel.value.indexOf(chave);
   if (i >= 0) chavesSel.value.splice(i, 1);
   else chavesSel.value.push(chave);
 }
-
 async function salvarPermissoes() {
   if (!usuarioPerm.value) return;
   salvando.value = true;
@@ -170,10 +153,10 @@ async function salvarPermissoes() {
     salvando.value = false;
   }
 }
-
 async function salvarComoConjunto() {
+  limparErros(errosPerm);
   if (!nomeConjunto.value.trim()) {
-    notificarErro(new Error('Informe o nome do perfil reutilizável.'));
+    errosPerm.nomeConjunto = 'Informe o nome do conjunto de permissões';
     return;
   }
   try {
@@ -185,13 +168,17 @@ async function salvarComoConjunto() {
     notificarErro(e);
   }
 }
-
 async function aplicarConjuntoSalvo() {
-  if (!usuarioPerm.value || !conjuntoAplicar.value) return;
+  limparErros(errosPerm);
+  if (!usuarioPerm.value) return;
+  if (!conjuntoAplicar.value) {
+    errosPerm.conjuntoAplicar = 'Selecione um conjunto para aplicar';
+    return;
+  }
   salvando.value = true;
   try {
     const det = await servicoEquipe.aplicarConjunto(conjuntoAplicar.value, usuarioPerm.value.id);
-    chavesSel.value = [...det.concedidas];
+    chavesSel.value = det.concedidas.filter((c) => catalogo.value?.chaves.includes(c));
     sucesso('Perfil aplicado (cópia).');
     await queryClient.invalidateQueries({ queryKey: ['equipe'] });
   } catch (e) {
@@ -200,29 +187,36 @@ async function aplicarConjuntoSalvo() {
     salvando.value = false;
   }
 }
-
 function rotuloPerm(u: Usuario): string {
-  if (u.perfil === PerfilUsuario.PROPRIETARIO) return 'Acesso total';
+  if (u.perfil === PerfilUsuario.PROPRIETARIO) return 'Todos os módulos ligados';
   const n = u.permissoesConcedidas?.length ?? 0;
-  return n === 0 ? 'Nenhuma' : `${n} chave(s)`;
+  return n === 0 ? 'Acesso legado aos módulos ligados' : `${n} permissões`;
 }
 </script>
 
 <template>
   <div class="space-y-5">
-    <CabecalhoPagina titulo="Equipe" descricao="Quem acessa a conta e o que cada pessoa pode fazer.">
+    <CabecalhoPagina
+      titulo="Equipe"
+      descricao="Quem acessa a conta e o que cada pessoa pode fazer."
+    >
       <template #acoes>
         <Button @click="abrirNovo"><Plus class="size-4" /> Convidar usuário</Button>
       </template>
     </CabecalhoPagina>
     <NavConfiguracoes />
 
-    <EstadoErro v-if="isError" :erro="error" @tentar-novamente="refetch()" />
-
-    <TabelaDados v-else :colunas="colunas" :linhas="linhas" :carregando="isLoading">
+    <EstadoErro v-if="isError" :erro="error" @tentar-novamente="refetch()" /><TabelaDados
+      v-else
+      :colunas="colunas"
+      :linhas="linhas"
+      :carregando="isLoading"
+    >
       <template #celula-nome="{ linha }">
         <div class="flex items-center gap-3">
-          <span class="flex size-8 items-center justify-center rounded-full bg-marfim text-xs font-semibold text-texto-secundario">
+          <span
+            class="flex size-8 items-center justify-center rounded-full bg-marfim text-xs font-semibold text-texto-secundario"
+          >
             {{ iniciais((linha as Usuario).nome) }}
           </span>
           <div>
@@ -245,7 +239,7 @@ function rotuloPerm(u: Usuario): string {
       <template #celula-acoes="{ linha }">
         <div class="flex justify-end gap-1">
           <Button
-            v-if="ecolume && ehAdmin"
+            v-if="ehAdmin"
             variante="fantasma"
             tamanho="icone-sm"
             title="Permissões"
@@ -253,7 +247,12 @@ function rotuloPerm(u: Usuario): string {
           >
             <Shield class="size-4" />
           </Button>
-          <Button variante="fantasma" tamanho="icone-sm" title="Redefinir senha" @click="redefinir(linha as Usuario)">
+          <Button
+            variante="fantasma"
+            tamanho="icone-sm"
+            title="Redefinir senha"
+            @click="redefinir(linha as Usuario)"
+          >
             <KeyRound class="size-4" />
           </Button>
           <Button
@@ -269,23 +268,28 @@ function rotuloPerm(u: Usuario): string {
       </template>
     </TabelaDados>
 
-    <Dialog v-model="formAberto" titulo="Convidar usuário" descricao="Defina uma senha temporária para o primeiro acesso." tamanho="md">
+    <Dialog
+      v-model="formAberto"
+      titulo="Convidar usuário"
+      descricao="Defina uma senha temporária para o primeiro acesso."
+      tamanho="md"
+    >
       <form class="space-y-4" @submit.prevent="criar">
         <div class="space-y-1.5">
           <Label obrigatorio>Nome</Label>
           <Input v-model="form.nome" :invalido="!!erros.nome" />
-          <p v-if="erros.nome" class="text-xs text-erro">{{ erros.nome }}</p>
+          <MensagemErro :mensagem="erros.nome" />
         </div>
         <div class="space-y-1.5">
           <Label obrigatorio>E-mail</Label>
           <Input v-model="form.email" type="email" :invalido="!!erros.email" />
-          <p v-if="erros.email" class="text-xs text-erro">{{ erros.email }}</p>
+          <MensagemErro :mensagem="erros.email" />
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
           <div class="space-y-1.5">
             <Label obrigatorio>Senha temporária</Label>
             <Input v-model="form.senhaTemporaria" :invalido="!!erros.senhaTemporaria" />
-            <p v-if="erros.senhaTemporaria" class="text-xs text-erro">{{ erros.senhaTemporaria }}</p>
+            <MensagemErro :mensagem="erros.senhaTemporaria" />
           </div>
           <div class="space-y-1.5">
             <Label>Perfil</Label>
@@ -302,12 +306,14 @@ function rotuloPerm(u: Usuario): string {
     <Dialog
       v-model="permAberto"
       :titulo="`Permissões · ${usuarioPerm?.nome ?? ''}`"
-      descricao="Negadas por padrão. Administrador tem acesso total. Perfis salvos são templates (não sincronizam)."
+      descricao="Selecione o que esta pessoa pode fazer dentro dos módulos ligados da empresa. Sem permissões específicas, mantém o acesso legado a esses módulos. Conjuntos salvos copiam as permissões; alterações posteriores não se propagam aos usuários."
       tamanho="lg"
     >
       <div class="max-h-[60vh] space-y-4 overflow-y-auto pr-1">
         <div v-for="grupo in catalogo?.grupos ?? []" :key="grupo.id" class="space-y-2">
-          <p class="text-sm font-medium text-texto">{{ grupo.rotulo }}</p>
+          <p class="text-sm font-medium text-texto">
+            {{ grupo.id === 'financeiro' ? 'Dados comerciais sensíveis' : grupo.rotulo }}
+          </p>
           <div class="flex flex-wrap gap-2">
             <label
               v-for="chave in grupo.chaves"
@@ -319,24 +325,34 @@ function rotuloPerm(u: Usuario): string {
                 :checked="chavesSel.includes(chave)"
                 @change="toggleChave(chave)"
               />
-              {{ chave }}
+              {{ rotuloPermissaoComercial(chave) }}
             </label>
           </div>
         </div>
         <div class="grid gap-3 border-t border-borda pt-3 sm:grid-cols-2">
           <div class="space-y-1.5">
-            <Label>Salvar como perfil</Label>
+            <Label obrigatorio>Salvar conjunto de permissões</Label>
             <div class="flex gap-2">
-              <Input v-model="nomeConjunto" placeholder="Nome do perfil" />
+              <Input
+                v-model="nomeConjunto"
+                placeholder="Nome do conjunto"
+                :invalido="!!errosPerm.nomeConjunto"
+              />
               <Button variante="secundario" @click="salvarComoConjunto">Salvar</Button>
             </div>
+            <MensagemErro :mensagem="errosPerm.nomeConjunto" />
           </div>
           <div class="space-y-1.5">
-            <Label>Aplicar perfil existente</Label>
+            <Label>Aplicar conjunto de permissões</Label>
             <div class="flex gap-2">
-              <Select v-model="conjuntoAplicar" :opcoes="opcoesConjuntos" />
+              <Select
+                v-model="conjuntoAplicar"
+                :opcoes="opcoesConjuntos"
+                :invalido="!!errosPerm.conjuntoAplicar"
+              />
               <Button variante="secundario" @click="aplicarConjuntoSalvo">Aplicar</Button>
             </div>
+            <MensagemErro :mensagem="errosPerm.conjuntoAplicar" />
           </div>
         </div>
       </div>

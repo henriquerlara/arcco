@@ -4,7 +4,6 @@ import { Prisma } from '@prisma/client';
 import { PedidosService } from './pedidos.service';
 import type { PrismaService } from '../../database/prisma.service';
 import type { PermissoesService } from '../permissoes/permissoes.service';
-
 type Item = {
   id: string;
   orcamentoId: string;
@@ -18,7 +17,6 @@ type Item = {
   ordem: number;
   codigoInterno: string | null;
 };
-
 type Orc = {
   id: string;
   empresaId: string;
@@ -33,19 +31,24 @@ type Orc = {
   total: number;
   itens: Item[];
 };
-
-function montar(ecolume: boolean) {
+function montar() {
   const orcs: Orc[] = [];
-  const pedidos: Array<Record<string, unknown> & { itens: Item[] }> = [];
+  const pedidos: Array<
+    Record<string, unknown> & {
+      itens: Item[];
+    }
+  > = [];
   let seq = 0;
-
   const tx = {
     $executeRaw: async () => undefined,
     orcamento: {
       findFirst: async ({
         where,
       }: {
-        where: { id: string; empresaId: string };
+        where: {
+          id: string;
+          empresaId: string;
+        };
         include?: unknown;
       }) => {
         const o = orcs.find((x) => x.id === where.id && x.empresaId === where.empresaId);
@@ -53,7 +56,15 @@ function montar(ecolume: boolean) {
       },
     },
     pedido: {
-      findFirst: async ({ where }: { where: { orcamentoId?: string; id?: string; empresaId?: string } }) => {
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          orcamentoId?: string;
+          id?: string;
+          empresaId?: string;
+        };
+      }) => {
         return (
           pedidos.find((p) => {
             if (where.orcamentoId && p.orcamentoId !== where.orcamentoId) return false;
@@ -63,7 +74,17 @@ function montar(ecolume: boolean) {
           }) ?? null
         );
       },
-      findMany: async ({ where }: { where: { empresaId: string; numero?: { startsWith?: string }; oportunidadeId?: string } }) => {
+      findMany: async ({
+        where,
+      }: {
+        where: {
+          empresaId: string;
+          numero?: {
+            startsWith?: string;
+          };
+          oportunidadeId?: string;
+        };
+      }) => {
         return pedidos
           .filter((p) => {
             if (p.empresaId !== where.empresaId) return false;
@@ -78,7 +99,9 @@ function montar(ecolume: boolean) {
         data,
       }: {
         data: Record<string, unknown> & {
-          itens?: { create: Array<Record<string, unknown>> };
+          itens?: {
+            create: Array<Record<string, unknown>>;
+          };
         };
         include?: unknown;
       }) => {
@@ -115,21 +138,29 @@ function montar(ecolume: boolean) {
       },
     },
     oportunidade: {
-      findFirst: async ({ where }: { where: { id: string; empresaId: string } }) =>
-        where.id === 'opp-1' && where.empresaId === 'emp' ? { id: 'opp-1' } : null,
+      findFirst: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+          empresaId: string;
+        };
+      }) => (where.id === 'opp-1' && where.empresaId === 'emp' ? { id: 'opp-1' } : null),
     },
     historicoFasePedido: {
       create: async () => ({}),
     },
   };
-
   const prisma = {
     ...tx,
     $transaction: async <T>(fn: (c: typeof tx) => Promise<T>) => fn(tx),
     pedido: {
       ...tx.pedido,
       findMany: async (args: {
-        where: { empresaId: string; oportunidadeId?: string };
+        where: {
+          empresaId: string;
+          oportunidadeId?: string;
+        };
         include?: unknown;
         orderBy?: unknown;
       }) =>
@@ -142,19 +173,19 @@ function montar(ecolume: boolean) {
     },
     oportunidade: tx.oportunidade,
   };
-
-  const permissoes = {
-    empresaEcolume: async () => ecolume,
-  } as unknown as PermissoesService;
-
+  const permissoes = {} as unknown as PermissoesService;
   const servico = new PedidosService(
     prisma as unknown as PrismaService,
     permissoes,
     {} as never,
     {} as never,
   );
-
-  function seedOrc(parcial: Partial<Orc> & { id: string; itens: Item[] }) {
+  function seedOrc(
+    parcial: Partial<Orc> & {
+      id: string;
+      itens: Item[];
+    },
+  ) {
     const o: Orc = {
       empresaId: 'emp',
       oportunidadeId: 'opp-1',
@@ -171,13 +202,11 @@ function montar(ecolume: boolean) {
     orcs.push(o);
     return o;
   }
-
   return { servico, orcs, pedidos, seedOrc, prisma };
 }
-
-describe('ECOL-16 Pedidos (estrutura)', () => {
+describe('Pedidos (estrutura)', () => {
   it('numera PED-#### e copia snapshot do orçamento', async () => {
-    const { servico, seedOrc, pedidos } = montar(true);
+    const { servico, seedOrc, pedidos } = montar();
     seedOrc({
       id: 'orc-1',
       descontoValor: 10,
@@ -212,7 +241,6 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
         },
       ],
     });
-
     const ped = await servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1');
     expect(ped.numero).toBe('PED-0001');
     expect(ped.status).toBe(StatusPedido.CONFIRMADO);
@@ -226,9 +254,8 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
     expect(ped.itens[1]!.nome).toBe('Avulso');
     expect(pedidos).toHaveLength(1);
   });
-
   it('recusa segundo pedido no mesmo orçamento', async () => {
-    const { servico, seedOrc } = montar(true);
+    const { servico, seedOrc } = montar();
     seedOrc({
       id: 'orc-1',
       itens: [
@@ -248,13 +275,14 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
       ],
     });
     await servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1');
-    await expect(servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1')).rejects.toMatchObject({
+    await expect(
+      servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1'),
+    ).rejects.toMatchObject({
       codigo: 'ORCAMENTO_JA_TEM_PEDIDO',
     });
   });
-
   it('dois orçamentos do mesmo negócio geram dois PED', async () => {
-    const { servico, seedOrc } = montar(true);
+    const { servico, seedOrc } = montar();
     const item = (orcId: string, nome: string): Item => ({
       id: `${orcId}-i`,
       orcamentoId: orcId,
@@ -270,7 +298,6 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
     });
     seedOrc({ id: 'orc-a', numero: 'ORC-0001', itens: [item('orc-a', 'A')] });
     seedOrc({ id: 'orc-b', numero: 'ORC-0002', itens: [item('orc-b', 'B')] });
-
     const a = await servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-a', 'u1');
     const b = await servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-b', 'u1');
     expect(a.numero).toBe('PED-0001');
@@ -279,9 +306,8 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
     expect(a.itens[0]!.nome).toBe('A');
     expect(b.itens[0]!.nome).toBe('B');
   });
-
   it('não altera status do orçamento (sem CONVERTIDO prematuro)', async () => {
-    const { servico, seedOrc, orcs } = montar(true);
+    const { servico, seedOrc, orcs } = montar();
     seedOrc({
       id: 'orc-1',
       status: StatusOrcamento.ENVIADO,
@@ -304,9 +330,8 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
     await servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1');
     expect(orcs[0]!.status).toBe(StatusOrcamento.ENVIADO);
   });
-
-  it('empresa sem flag: PEDIDO_INDISPONIVEL', async () => {
-    const { servico, seedOrc } = montar(false);
+  it('empresa PADRAO tambem cria estrutura a partir do orcamento', async () => {
+    const { servico, seedOrc, pedidos } = montar();
     seedOrc({
       id: 'orc-1',
       itens: [
@@ -325,13 +350,12 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
         },
       ],
     });
-    await expect(servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1')).rejects.toMatchObject({
-      codigo: 'PEDIDO_INDISPONIVEL',
-    });
+    const ped = await servico.criarEstruturaAPartirDeOrcamento('emp', 'orc-1', 'u1');
+    expect(pedidos).toHaveLength(1);
+    expect(ped.id).toBe(pedidos[0]!.id);
   });
-
   it('snapshot permanece após mutar orçamento em memória', async () => {
-    const { servico, seedOrc, orcs } = montar(true);
+    const { servico, seedOrc, orcs } = montar();
     seedOrc({
       id: 'orc-1',
       total: 80,
@@ -359,8 +383,7 @@ describe('ECOL-16 Pedidos (estrutura)', () => {
     expect(ped.itens[0]!.precoUnitario).toBe(80);
     expect(ped.total).toBe(80);
   });
-
-  it('controller não expõe criação estrutural — conversão é ECOL-17', async () => {
+  it('controller não expõe criação estrutural — conversão é ', async () => {
     const ctrl = await import('./pedidos.controller');
     const proto = ctrl.PedidosController.prototype as Record<string, unknown>;
     expect(typeof proto.listarPorOportunidade).toBe('function');

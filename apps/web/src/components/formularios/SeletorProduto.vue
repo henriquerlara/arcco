@@ -9,6 +9,7 @@ const props = defineProps<{
   placeholder?: string;
   /** Destaca o produto sugerido pelo XML. */
   sugeridoId?: string | null;
+  invalido?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -69,7 +70,9 @@ watch(
     />
     <select
       v-model="selecionado"
-      class="h-10 w-full rounded-md border border-borda bg-fundo px-3 text-sm"
+      class="h-10 w-full rounded-md border bg-fundo px-3 text-sm"
+      :class="invalido ? 'border-erro' : 'border-borda'"
+      :aria-invalid="invalido || undefined"
       :disabled="isLoading"
     >
       <option value="">{{ isLoading ? 'Carregando…' : 'Selecione o produto' }}</option>

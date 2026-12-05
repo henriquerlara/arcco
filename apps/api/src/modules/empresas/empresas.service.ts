@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import {
   configuracoesEmpresaPadrao,
+  configuracoesPublicasEmpresa,
+  normalizarModulosEmpresa,
   configuracoesEmpresaSchema,
   lerParametrosComerciais,
   parametrosComerciaisPadrao,
-  PersonalizacaoComercial,
   TipoAuditoria,
   type ConfiguracoesEmpresa,
 } from '@arcco/contratos';
@@ -19,7 +20,6 @@ import type {
   AtualizarOnboardingInput,
   AtualizarParametrosComerciaisInput,
 } from './empresas.schemas';
-
 @Injectable()
 export class EmpresasService {
   constructor(
@@ -27,45 +27,47 @@ export class EmpresasService {
     private readonly operacional: PrismaService,
     private readonly auditoria: AuditoriaService,
   ) {}
-
   buscar(empresaId: string) {
     return this.prisma.empresa.findUnique({ where: { id: empresaId } });
   }
-
+  private serializarEmpresa<T extends { configuracoes: unknown; modulos?: unknown }>(empresa: T) {
+    return {
+      ...empresa,
+      configuracoes: configuracoesPublicasEmpresa(empresa.configuracoes),
+      modulos: normalizarModulosEmpresa(empresa.modulos),
+    };
+  }
   async obter(empresaId: string) {
     const empresa = await this.buscar(empresaId);
     if (!empresa) throw Erros.naoEncontrado('EMPRESA_NAO_ENCONTRADA', 'Empresa nao encontrada');
-    return empresa;
+    return this.serializarEmpresa(empresa);
   }
-
   async atualizar(empresaId: string, dto: AtualizarEmpresaInput) {
     await this.obter(empresaId);
-    return this.prisma.empresa.update({
-      where: { id: empresaId },
-      data: {
-        nome: dto.nome,
-        nomeFantasia: dto.nomeFantasia,
-        segmento: dto.segmento,
-        telefone: dto.telefone,
-        cidade: dto.cidade,
-        estado: dto.estado,
-        logoArquivoId: dto.logoArquivoId,
-        cnpj: dto.cnpj === undefined ? undefined : dto.cnpj?.replace(/\D/g, '') || null,
-        inscricaoEstadual: dto.inscricaoEstadual,
-        enderecoFiscal:
-          dto.enderecoFiscal === undefined
-            ? undefined
-            : dto.enderecoFiscal === null
-              ? Prisma.DbNull
-              : (dto.enderecoFiscal as object),
-      },
-    });
+    return this.prisma.empresa
+      .update({
+        where: { id: empresaId },
+        data: {
+          nome: dto.nome,
+          nomeFantasia: dto.nomeFantasia,
+          segmento: dto.segmento,
+          telefone: dto.telefone,
+          cidade: dto.cidade,
+          estado: dto.estado,
+          logoArquivoId: dto.logoArquivoId,
+          cnpj: dto.cnpj === undefined ? undefined : dto.cnpj?.replace(/\D/g, '') || null,
+          inscricaoEstadual: dto.inscricaoEstadual,
+          enderecoFiscal:
+            dto.enderecoFiscal === undefined
+              ? undefined
+              : dto.enderecoFiscal === null
+                ? Prisma.DbNull
+                : (dto.enderecoFiscal as object),
+        },
+      })
+      .then((empresa) => this.serializarEmpresa(empresa));
   }
-
-  private mesclarConfig(
-    atualRaw: unknown,
-    patch: Record<string, unknown>,
-  ): ConfiguracoesEmpresa {
+  private mesclarConfig(atualRaw: unknown, patch: Record<string, unknown>): ConfiguracoesEmpresa {
     const padrao = configuracoesEmpresaPadrao();
     const atual = {
       ...padrao,
@@ -74,9 +76,9 @@ export class EmpresasService {
     const mesclado = { ...atual, ...patch };
     return configuracoesEmpresaSchema.parse(mesclado);
   }
-
   async atualizarOnboarding(empresaId: string, dto: AtualizarOnboardingInput) {
-    const empresa = await this.obter(empresaId);
+    const empresa = await this.buscar(empresaId);
+    if (!empresa) throw Erros.naoEncontrado('EMPRESA_NAO_ENCONTRADA', 'Empresa não encontrada');
     const atual = (empresa.configuracoes ?? {}) as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     if (dto.horarioAtendimento !== undefined) patch.horarioAtendimento = dto.horarioAtendimento;
@@ -90,29 +92,20 @@ export class EmpresasService {
       patch.onboardingConcluido = dto.onboardingConcluido;
     }
     const novas = this.mesclarConfig(atual, patch);
-    return this.prisma.empresa.update({
-      where: { id: empresaId },
-      data: { configuracoes: novas as unknown as object },
-    });
+    return this.prisma.empresa
+      .update({
+        where: { id: empresaId },
+        data: { configuracoes: novas as unknown as object },
+      })
+      .then((empresa) => this.serializarEmpresa(empresa));
   }
-
   async obterConfiguracoes(empresaId: string): Promise<ConfiguracoesEmpresa> {
     const empresa = await this.obter(empresaId);
     return this.mesclarConfig(empresa.configuracoes, {});
   }
-
-  /** ECOL-02 — leitura dos parâmetros comerciais (+ status certificado sem segredo). */
+  /** leitura dos parâmetros comerciais (+ status certificado sem segredo). */
   async obterParametrosComerciais(empresaId: string) {
     const empresa = await this.obter(empresaId);
-    const personalizacao =
-      (empresa.configuracoes as { personalizacaoComercial?: string } | null)
-        ?.personalizacaoComercial ?? PersonalizacaoComercial.PADRAO;
-    if (personalizacao !== PersonalizacaoComercial.ECOLUME) {
-      throw Erros.invalido(
-        'PARAMETROS_ECOLUME_INDISPONIVEL',
-        'Parametros comerciais so na personalizacao ECOLUME',
-      );
-    }
     const parametros = lerParametrosComerciais(empresa.configuracoes);
     const tokenFocus = Boolean(carregarEnv().FOCUS_NFE_TOKEN?.trim());
     return {
@@ -138,37 +131,28 @@ export class EmpresasService {
       },
     };
   }
-
   async atualizarParametrosComerciais(
     empresaId: string,
     dto: AtualizarParametrosComerciaisInput,
-    ator: { id: string; perfil: string },
+    ator: {
+      id: string;
+      perfil: string;
+    },
   ) {
-    const empresa = await this.obter(empresaId);
-    const personalizacao =
-      (empresa.configuracoes as { personalizacaoComercial?: string } | null)
-        ?.personalizacaoComercial ?? PersonalizacaoComercial.PADRAO;
-    if (personalizacao !== PersonalizacaoComercial.ECOLUME) {
-      throw Erros.invalido(
-        'PARAMETROS_ECOLUME_INDISPONIVEL',
-        'Parametros comerciais so na personalizacao ECOLUME',
-      );
-    }
-
+    const empresa = await this.buscar(empresaId);
+    if (!empresa) throw Erros.naoEncontrado('EMPRESA_NAO_ENCONTRADA', 'Empresa não encontrada');
     const anterior = lerParametrosComerciais(empresa.configuracoes);
     const patch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(dto)) {
       if (v !== undefined) patch[k] = v;
     }
     if (dto.baseRtComissao !== undefined) patch.baseRtComissao = 'TOTAL_PEDIDO';
-
     const novas = this.mesclarConfig(empresa.configuracoes, patch);
     const atualizada = await this.prisma.empresa.update({
       where: { id: empresaId },
       data: { configuracoes: novas as unknown as object },
     });
     const posterior = lerParametrosComerciais(atualizada.configuracoes);
-
     await this.auditoria.registrar(this.operacional, {
       empresaId,
       usuarioId: ator.id,
@@ -200,10 +184,8 @@ export class EmpresasService {
         },
       },
     });
-
     return this.obterParametrosComerciais(empresaId);
   }
-
   parametrosPadrao() {
     return parametrosComerciaisPadrao();
   }

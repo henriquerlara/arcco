@@ -13,6 +13,9 @@ import FormularioCamposPersonalizados from '@/components/formularios/FormularioC
 import { servicoObras } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { ROTULO_STATUS_OBRA, opcoesDe } from '@/composables/rotulos';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import { useAutofillCep } from '@/composables/useCep';
 
 const props = defineProps<{ modelValue: boolean; obra?: Obra | null }>();
 const emit = defineEmits<{
@@ -45,7 +48,17 @@ const form = reactive({
   observacoes: '',
   dadosPersonalizados: {} as Record<string, unknown>,
 });
-const erros = reactive<Record<string, string>>({});
+const erros = criarErrosFormulario();
+const camposPersonalizadosRef = ref<InstanceType<typeof FormularioCamposPersonalizados> | null>(null);
+const { buscando: buscandoCep, reiniciar: reiniciarCep } = useAutofillCep(
+  () => form.cep,
+  (dados) => {
+    if (dados.logradouro) form.endereco = dados.logradouro;
+    if (dados.bairro) form.bairro = dados.bairro;
+    if (dados.cidade) form.cidade = dados.cidade;
+    if (dados.uf) form.estado = dados.uf;
+  },
+);
 
 watch(
   () => props.modelValue,
@@ -63,12 +76,15 @@ watch(
     form.cep = o?.cep ?? '';
     form.observacoes = o?.observacoes ?? '';
     form.dadosPersonalizados = { ...(o?.dadosPersonalizados ?? {}) };
-    Object.keys(erros).forEach((k) => delete erros[k]);
+    limparErros(erros);
+    reiniciarCep(form.cep);
   },
 );
 
 async function salvar() {
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
+  camposPersonalizadosRef.value?.validar(erros);
+  if (temErros(erros)) return;
   salvando.value = true;
   try {
     const payload = {
@@ -111,7 +127,7 @@ async function salvar() {
         <div class="space-y-1.5 sm:col-span-2">
           <Label>Nome do projeto <span class="font-normal text-texto-secundario">(opcional)</span></Label>
           <Input v-model="form.nome" :invalido="!!erros.nome" placeholder="Inferido pela identificação ou endereço" />
-          <p v-if="erros.nome" class="text-xs text-erro">{{ erros.nome }}</p>
+          <MensagemErro :mensagem="erros.nome" />
         </div>
         <div class="space-y-1.5">
           <Label>Identificação</Label>
@@ -127,7 +143,13 @@ async function salvar() {
         </div>
         <div class="space-y-1.5">
           <Label>CEP</Label>
-          <Input v-model="form.cep" mascara="cep" placeholder="00000-000" />
+          <Input
+            v-model="form.cep"
+            mascara="cep"
+            placeholder="00000-000"
+            :disabled="buscandoCep"
+          />
+          <p v-if="buscandoCep" class="text-[11px] text-texto-secundario">Buscando endereço…</p>
         </div>
         <div class="space-y-1.5 sm:col-span-2">
           <Label>Endereço</Label>
@@ -154,7 +176,12 @@ async function salvar() {
       </div>
 
       <div class="border-t border-borda pt-4">
-        <FormularioCamposPersonalizados entidade="OBRA" v-model="form.dadosPersonalizados" />
+        <FormularioCamposPersonalizados
+          ref="camposPersonalizadosRef"
+          entidade="OBRA"
+          v-model="form.dadosPersonalizados"
+          :erros="erros"
+        />
       </div>
     </form>
 

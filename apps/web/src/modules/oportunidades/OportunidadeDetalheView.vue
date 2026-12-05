@@ -6,17 +6,15 @@ import {
   ArrowLeft,
   Trash2,
   User,
-  Building2,
   Calendar,
   Flag,
   MessageSquare,
-  MessagesSquare,
   Send,
   GitBranch,
   Check,
-  CircleCheck,
-  CircleX,
   Paperclip,
+  Pencil,
+  Handshake,
   X,
 } from 'lucide-vue-next';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
@@ -31,6 +29,7 @@ import CardContent from '@/components/ui/CardContent.vue';
 import Button from '@/components/ui/Button.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import Label from '@/components/ui/Label.vue';
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import Input from '@/components/ui/Input.vue';
 import {
@@ -39,19 +38,27 @@ import {
   servicoCamposPersonalizados,
   servicoConversas,
   servicoArquivos,
+  servicoContatos,
 } from '@/services';
 import PainelOrcamento from './PainelOrcamento.vue';
 import PainelPedidos from './PainelPedidos.vue';
-import PainelNotaFiscal from './PainelNotaFiscal.vue';
-import { formatarMoeda, formatarData, formatarDataHora, parsearMoeda } from '@/composables/formatadores';
+import SeletorContato from '@/components/formularios/SeletorContato.vue';
+import Select from '@/components/ui/Select.vue';
+import {
+  formatarMoeda,
+  formatarData,
+  formatarDataHora,
+  parsearMoeda,
+} from '@/composables/formatadores';
 import { lerAjustes } from '@/composables/ajustes';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import {
   ChaveEtapaSistema,
-  COLUNAS_PRE_VENDA_ECOLUME,
+  COLUNAS_PRE_VENDA,
+  OrigemNegocio,
   PerfilUsuario,
-  PersonalizacaoComercial,
+  PermissaoComercial,
 } from '@arcco/contratos';
 import type {
   EtapaFunil,
@@ -59,39 +66,31 @@ import type {
   Oportunidade,
   OrigemHistoricoEtapa,
 } from '@/types';
-
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario } from '@/composables/useErrosFormulario';
 const ROTULO_ORIGEM: Record<OrigemHistoricoEtapa, string> = {
   CRIACAO: 'Criação',
   MANUAL: 'Manual',
   CHATBOT: 'Chatbot',
   ORCAMENTO_WHATSAPP: 'Orçamento WhatsApp',
 };
-
 function rotuloOrigem(origem: string): string {
   return ROTULO_ORIGEM[origem as OrigemHistoricoEtapa] ?? origem;
 }
-
 type EstadoPasso = 'feita' | 'atual' | 'futura';
-
 interface PassoProcesso {
   etapa: EtapaFunil;
   estado: EstadoPasso;
   chegada?: HistoricoEtapaOportunidade;
 }
-
 const rota = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-
 const podeExcluir = computed(() =>
   auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR),
 );
-
 const id = computed(() => rota.params.id as string);
 const confirmarExclusao = ref(false);
 const excluindo = ref(false);
@@ -107,46 +106,88 @@ const motivoPerda = ref('');
 const etapaPerdaPendenteId = ref<string | null>(null);
 const valorNegocio = ref('');
 const salvandoValor = ref(false);
-const abrindoConversa = ref(false);
-
+const modalParceirosAberto = ref(false);
+const salvandoParceiros = ref(false);
+const formParceiros = ref({
+  origemNegocio: OrigemNegocio.CLIENTE_DIRETO as string,
+  parceiroId: null as string | null,
+  parceiroNome: '' as string,
+  rtNegocio: '',
+  parceiro2Id: null as string | null,
+  parceiro2Nome: '' as string,
+  rtNegocio2: '',
+});
+const erros = criarErrosFormulario();
+const podeVerComissoes = computed(() =>
+  auth.temPermissaoComercial(PermissaoComercial.VER_COMISSOES),
+);
+const opcoesOrigemNegocio = [
+  { valor: OrigemNegocio.CLIENTE_DIRETO, rotulo: 'Cliente direto' },
+  { valor: OrigemNegocio.VIA_PARCEIRO, rotulo: 'Via parceiro' },
+];
+const origemRotulo = computed(() => {
+  const atual = op.value;
+  if (!atual?.origemNegocio) return null;
+  if (atual.origemNegocio === 'CLIENTE_DIRETO') return 'Cliente direto';
+  if (atual.origemNegocio === 'VIA_PARCEIRO') return 'Via parceiro';
+  return null;
+});
+const linhasParceiros = computed(() => {
+  const atual = op.value;
+  if (!atual || atual.origemNegocio !== 'VIA_PARCEIRO') return [];
+  const linhas: Array<{
+    id: string;
+    nome: string;
+    rt: number | null;
+  }> = [];
+  if (atual.parceiro) {
+    linhas.push({
+      id: atual.parceiro.id,
+      nome: atual.parceiro.nome,
+      rt: atual.rtNegocio != null ? Number(atual.rtNegocio) : null,
+    });
+  }
+  if (atual.parceiro2) {
+    linhas.push({
+      id: atual.parceiro2.id,
+      nome: atual.parceiro2.nome,
+      rt: atual.rtNegocio2 != null ? Number(atual.rtNegocio2) : null,
+    });
+  }
+  return linhas;
+});
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['oportunidade', id.value]),
   queryFn: () => servicoOportunidades.obter(id.value),
 });
 const op = computed(() => data.value);
-
 /** Orçamento vigente ou, se não houver, o mais recente — fonte dos itens/valor na tela. */
 const orcamentoResumo = computed(() => {
   const lista = op.value?.orcamentos ?? [];
   if (!lista.length) return null;
   return lista.find((o) => o.vigente) ?? lista[0] ?? null;
 });
-
-/** ECOLUME: pré-venda é derivada; etapa gravada pode ficar defasada após conversão. */
+/** COMERCIAL: pré-venda é derivada; etapa gravada pode ficar defasada após conversão. */
 const rotuloSituacao = computed(() => {
   const atual = op.value;
   if (!atual?.etapa) return '';
-  if (!ecolume.value) return atual.etapa.nome;
   if (atual.etapa.tipo === 'PERDIDA' || atual.etapa.chaveSistema === 'PERDIDO') {
     return 'Perdido';
   }
   const orcs = atual.orcamentos ?? [];
-  const temAberto = orcs.some((o) =>
-    o.status === 'RASCUNHO' || o.status === 'ENVIADO' || o.status === 'ACEITO',
+  const temAberto = orcs.some(
+    (o) => o.status === 'RASCUNHO' || o.status === 'ENVIADO' || o.status === 'ACEITO',
   );
   if (temAberto) return 'Orçamento em aberto';
   if (orcs.some((o) => o.status === 'CONVERTIDO')) return 'Em pós-venda (pedido gerado)';
   return 'Novo contato';
 });
-
 const arquivosQuery = useQuery({
   queryKey: computed(() => ['arquivos', 'oportunidade', id.value]),
   queryFn: () => servicoArquivos.listar(undefined, id.value),
   enabled: computed(() => Boolean(id.value)),
 });
-
 const abrindoArquivoId = ref<string | null>(null);
-
 async function abrirArquivoPedido(arquivoId: string) {
   if (abrindoArquivoId.value) return;
   abrindoArquivoId.value = arquivoId;
@@ -158,39 +199,28 @@ async function abrirArquivoPedido(arquivoId: string) {
     abrindoArquivoId.value = null;
   }
 }
-
 function formatarTamanho(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-
-const emEtapaOrcamento = computed(
-  () => op.value?.etapa?.chaveSistema === 'QUALIFICACAO',
-);
-const emNegociacao = computed(
-  () => op.value?.etapa?.chaveSistema === 'NEGOCIACAO',
-);
-
+const emEtapaOrcamento = computed(() => op.value?.etapa?.chaveSistema === 'QUALIFICACAO');
+const emNegociacao = computed(() => op.value?.etapa?.chaveSistema === 'NEGOCIACAO');
 const funilQuery = useQuery({
   queryKey: ['etapas-funil'],
   queryFn: () => servicoFunil.listar(),
-  staleTime: 60_000,
+  enabled: computed(() => auth.temModulo('config_avancada')),
+  staleTime: 60000,
 });
-
-const etapaGanha = computed(
-  () => (funilQuery.data.value ?? []).find((e) => e.ativo && e.tipo === 'GANHA'),
+const etapaPerdida = computed(() =>
+  (funilQuery.data.value ?? []).find((e) => e.ativo && e.tipo === 'PERDIDA'),
 );
-const etapaPerdida = computed(
-  () => (funilQuery.data.value ?? []).find((e) => e.ativo && e.tipo === 'PERDIDA'),
-);
-
 const camposQuery = useQuery({
   queryKey: ['campos-oportunidade'],
   queryFn: () => servicoCamposPersonalizados.listar('OPORTUNIDADE'),
-  staleTime: 60_000,
+  enabled: computed(() => auth.temModulo('config_avancada')),
+  staleTime: 60000,
 });
-
 const ROTULOS_INFO_BOT: Record<string, string> = {
   tipo_solicitacao: 'Tipo de solicitação',
   codigo_orcamento: 'Código do orçamento',
@@ -202,12 +232,10 @@ const ROTULOS_INFO_BOT: Record<string, string> = {
   possui_projeto: 'Possui projeto/lista?',
   arquivo_lista: 'Arquivo/lista',
 };
-
 const rotuloCampo = computed(() => {
   const mapa = new Map((camposQuery.data.value ?? []).map((c) => [c.chave, c.rotulo]));
   return (chave: string) => mapa.get(chave) ?? ROTULOS_INFO_BOT[chave] ?? chave;
 });
-
 const ORDEM_INFO_BOT = [
   'tipo_solicitacao',
   'codigo_orcamento',
@@ -219,7 +247,6 @@ const ORDEM_INFO_BOT = [
   'possui_projeto',
   'arquivo_lista',
 ];
-
 const infosPedido = computed(() => {
   const dados = op.value?.dadosPersonalizados ?? {};
   const entradas = Object.entries(dados).filter(
@@ -243,26 +270,26 @@ const infosPedido = computed(() => {
     return ia - ib;
   });
 });
-
 const ehPedidoAjuste = computed(() =>
   String(op.value?.dadosPersonalizados?.tipo_solicitacao ?? '')
     .toLowerCase()
     .includes('ajuste'),
 );
-
 const ajustesPedido = computed(() =>
   lerAjustes(op.value?.dadosPersonalizados, op.value?.descricao),
 );
-
 const arquivosPedido = computed(() => {
   const dados = op.value?.dadosPersonalizados ?? {};
   const idLista = dados.arquivo_id != null ? String(dados.arquivo_id) : '';
   const idOrcamento = dados.orcamento_arquivo_id != null ? String(dados.orcamento_arquivo_id) : '';
   const nomeLista = String(dados.arquivo_lista ?? '').trim();
-
-  type Item = { id: string; nome: string; tamanho: number; tipo: 'lista' | 'orcamento' };
+  type Item = {
+    id: string;
+    nome: string;
+    tamanho: number;
+    tipo: 'lista' | 'orcamento';
+  };
   const mapa = new Map<string, Item>();
-
   const classificar = (arquivo: {
     id: string;
     nome: string;
@@ -275,7 +302,6 @@ const arquivosPedido = computed(() => {
     if (arquivo.enviadoPorId) return 'orcamento';
     return 'lista';
   };
-
   for (const arquivo of arquivosQuery.data.value ?? []) {
     mapa.set(arquivo.id, {
       id: arquivo.id,
@@ -290,7 +316,6 @@ const arquivosPedido = computed(() => {
   if (idOrcamento && !mapa.has(idOrcamento)) {
     mapa.set(idOrcamento, { id: idOrcamento, nome: 'Orçamento', tamanho: 0, tipo: 'orcamento' });
   }
-
   const vistos = new Set<string>();
   const unicos: Item[] = [];
   for (const item of mapa.values()) {
@@ -302,7 +327,6 @@ const arquivosPedido = computed(() => {
   }
   return unicos;
 });
-
 const textoListaMateriais = computed(() => {
   const dados = op.value?.dadosPersonalizados ?? {};
   const texto = String(dados.arquivo_lista ?? dados.lista_materiais ?? '').trim();
@@ -315,7 +339,6 @@ const textoListaMateriais = computed(() => {
   if (nomesArquivo.includes(texto)) return '';
   return texto;
 });
-
 const gruposArquivosPedido = computed(() =>
   [
     {
@@ -326,7 +349,6 @@ const gruposArquivosPedido = computed(() =>
     },
   ].filter((grupo) => grupo.itens.length > 0 || Boolean(grupo.texto)),
 );
-
 const temPedidoCliente = computed(
   () =>
     Boolean(op.value?.descricao?.trim()) ||
@@ -335,20 +357,16 @@ const temPedidoCliente = computed(
     arquivosPedido.value.some((item) => item.tipo === 'lista') ||
     Boolean(textoListaMateriais.value),
 );
-
 const todosAjustesCorrigidos = computed(
   () =>
     ehPedidoAjuste.value &&
     ajustesPedido.value.length > 0 &&
     ajustesPedido.value.every((item) => item.status === 'corrigido'),
 );
-
 const marcandoAjusteId = ref<string | null>(null);
-
 function formatarValorCampo(_chave: string, valor: unknown): string {
   return String(valor ?? '');
 }
-
 async function marcarAjusteCorrigido(ajusteId: string) {
   if (!op.value || marcandoAjusteId.value) return;
   marcandoAjusteId.value = ajusteId;
@@ -364,7 +382,6 @@ async function marcarAjusteCorrigido(ajusteId: string) {
     marcandoAjusteId.value = null;
   }
 }
-
 /** Chegada mais recente em cada etapa (para data no stepper). */
 const chegadaPorEtapa = computed(() => {
   const mapa = new Map<string, HistoricoEtapaOportunidade>();
@@ -373,7 +390,6 @@ const chegadaPorEtapa = computed(() => {
   }
   return mapa;
 });
-
 const temOrcamentoAberto = computed(() =>
   (op.value?.orcamentos ?? []).some(
     (o) => o.status === 'RASCUNHO' || o.status === 'ENVIADO' || o.status === 'ACEITO',
@@ -386,37 +402,29 @@ const negocioPerdido = computed(() => {
   const e = op.value?.etapa;
   return e?.tipo === 'PERDIDA' || e?.chaveSistema === ChaveEtapaSistema.PERDIDO;
 });
-/** ECOLUME: negócio já só aparece na pós-venda (pedido), sem ORC aberto. */
-const emPosVendaEcolume = computed(
-  () =>
-    ecolume.value &&
-    temPedidoGerado.value &&
-    !temOrcamentoAberto.value &&
-    !negocioPerdido.value,
+/** COMERCIAL: negócio já só aparece na pós-venda (pedido), sem ORC aberto. */
+const emPosVendaComercial = computed(
+  () => temPedidoGerado.value && !temOrcamentoAberto.value && !negocioPerdido.value,
 );
-
 /**
  * Linha do tempo do funil.
- * ECOLUME: só as colunas de pré-venda do kanban (sem Negociação/Fechado legado).
- * Legado: todas as etapas abertas + ganha/perdida.
+ * Colunas de pré-venda do kanban padrão.
  */
 const passosProcesso = computed<PassoProcesso[]>(() => {
   const etapas = (funilQuery.data.value ?? []).filter((e) => e.ativo);
   const atual = op.value?.etapa;
   if (!atual) return [];
-
-  if (ecolume.value) {
+  {
     const porChave = new Map(
       etapas
         .filter(
           (e) =>
-            e.chaveSistema &&
-            (COLUNAS_PRE_VENDA_ECOLUME as readonly string[]).includes(e.chaveSistema),
+            e.chaveSistema && (COLUNAS_PRE_VENDA as readonly string[]).includes(e.chaveSistema),
         )
         .map((e) => [e.chaveSistema as string, e]),
     );
     const passos: PassoProcesso[] = [];
-    for (const chave of COLUNAS_PRE_VENDA_ECOLUME) {
+    for (const chave of COLUNAS_PRE_VENDA) {
       const etapa = porChave.get(chave);
       if (!etapa) continue;
       let estado: EstadoPasso = 'futura';
@@ -430,6 +438,7 @@ const passosProcesso = computed<PassoProcesso[]>(() => {
         else if (temPedidoGerado.value || negocioPerdido.value) estado = 'feita';
         else estado = 'futura';
       } else if (chave === ChaveEtapaSistema.PERDIDO) {
+        if (temPedidoGerado.value && !negocioPerdido.value) continue;
         estado = negocioPerdido.value ? 'atual' : 'futura';
       }
       passos.push({
@@ -440,35 +449,7 @@ const passosProcesso = computed<PassoProcesso[]>(() => {
     }
     return passos;
   }
-
-  const abertas = etapas
-    .filter((e) => e.tipo === 'ABERTA')
-    .sort((a, b) => a.ordem - b.ordem);
-  const finais = etapas
-    .filter((e) => e.tipo === 'GANHA' || e.tipo === 'PERDIDA')
-    .sort((a, b) => a.ordem - b.ordem);
-
-  const lista: EtapaFunil[] = [...abertas, ...finais];
-
-  return lista.map((etapa) => {
-    let estado: EstadoPasso = 'futura';
-    if (etapa.id === atual.id) estado = 'atual';
-    else if (atual.tipo === 'ABERTA' && etapa.tipo === 'ABERTA' && etapa.ordem < atual.ordem) {
-      estado = 'feita';
-    } else if (
-      (atual.tipo === 'GANHA' || atual.tipo === 'PERDIDA') &&
-      etapa.tipo === 'ABERTA'
-    ) {
-      estado = 'feita';
-    }
-    return {
-      etapa,
-      estado,
-      chegada: chegadaPorEtapa.value.get(etapa.id),
-    };
-  });
 });
-
 async function irParaEtapa(etapaId: string, motivoInformado?: string) {
   if (!op.value || etapaId === op.value.etapaId || movendoEtapaId.value) return;
   const destino = (funilQuery.data.value ?? []).find((e) => e.id === etapaId);
@@ -478,12 +459,12 @@ async function irParaEtapa(etapaId: string, motivoInformado?: string) {
     if (!texto) {
       etapaPerdaPendenteId.value = etapaId;
       motivoPerda.value = '';
+      delete erros.motivoPerda;
       modalPerdaAberto.value = true;
       return;
     }
     motivo = texto;
   }
-
   movendoEtapaId.value = etapaId;
   try {
     await servicoOportunidades.mover(id.value, etapaId, motivo);
@@ -497,34 +478,22 @@ async function irParaEtapa(etapaId: string, motivoInformado?: string) {
     movendoEtapaId.value = null;
   }
 }
-
 async function confirmarPerda() {
   const etapaId = etapaPerdaPendenteId.value ?? etapaPerdida.value?.id;
   if (!etapaId) return;
+  delete erros.motivoPerda;
   if (!motivoPerda.value.trim()) {
-    notificarErro(new Error('Informe o motivo da perda.'));
+    erros.motivoPerda = 'Informe o motivo da perda';
     return;
   }
   await irParaEtapa(etapaId, motivoPerda.value);
 }
-
-function pedirDesfechoPerdido() {
-  if (!etapaPerdida.value) {
-    notificarErro(new Error('Não há etapa de perdido no funil.'));
-    return;
-  }
-  etapaPerdaPendenteId.value = etapaPerdida.value.id;
-  motivoPerda.value = '';
-  modalPerdaAberto.value = true;
-}
-
 function montarTextoOrcamento(oportunidade: Oportunidade, valor?: number | null): string {
   const nome = oportunidade.contato?.nome?.split(' ')[0] || 'olá';
   const linhas: string[] = [
     `Olá, ${nome}! Segue o orçamento referente ao pedido *${oportunidade.codigo}*`,
     '',
   ];
-
   const valorFinal = valor ?? oportunidade.valorEstimado;
   if (valorFinal != null) {
     linhas.push(`Valor: *${formatarMoeda(valorFinal)}*`);
@@ -532,7 +501,6 @@ function montarTextoOrcamento(oportunidade: Oportunidade, valor?: number | null)
   if (oportunidade.codigoOrcamento) {
     linhas.push(`Código: ${oportunidade.codigoOrcamento}`);
   }
-
   const pedido: string[] = [];
   if (oportunidade.descricao?.trim()) {
     pedido.push(oportunidade.descricao.trim());
@@ -545,35 +513,28 @@ function montarTextoOrcamento(oportunidade: Oportunidade, valor?: number | null)
   if (pedido.length) {
     linhas.push('', 'Resumo do pedido:', ...pedido);
   }
-
   linhas.push('', 'Qualquer dúvida, estou à disposição.');
   return linhas.join('\n');
 }
-
-watch(
-  [op, () => rota.query.enviarOrcamento],
-  ([oportunidade, flag]) => {
-    if (!oportunidade || flag !== '1' || modalOrcamentoAberto.value) return;
-    if (oportunidade.etapa?.chaveSistema !== 'QUALIFICACAO') {
-      const query = { ...rota.query };
-      delete query.enviarOrcamento;
-      void router.replace({ query });
-      return;
-    }
-    abrirEnviarOrcamento();
+watch([op, () => rota.query.enviarOrcamento], ([oportunidade, flag]) => {
+  if (!oportunidade || flag !== '1' || modalOrcamentoAberto.value) return;
+  if (oportunidade.etapa?.chaveSistema !== 'QUALIFICACAO') {
     const query = { ...rota.query };
     delete query.enviarOrcamento;
     void router.replace({ query });
-  },
-);
-
+    return;
+  }
+  abrirEnviarOrcamento();
+  const query = { ...rota.query };
+  delete query.enviarOrcamento;
+  void router.replace({ query });
+});
 function formatarValorDigitado(n: number): string {
   return new Intl.NumberFormat('pt-BR', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(n);
 }
-
 watch(
   () => op.value?.valorEstimado,
   (valor) => {
@@ -582,33 +543,17 @@ watch(
   },
   { immediate: true },
 );
-
-const valorNegocioAlterado = computed(() => {
-  const novo = parsearMoeda(valorNegocio.value);
-  const atual = op.value?.valorEstimado ?? null;
-  return novo != null && novo !== atual;
-});
-
-async function abrirConversa() {
-  if (abrindoConversa.value) return;
-  abrindoConversa.value = true;
-  try {
-    const conversa = await servicoConversas.porOportunidade(id.value);
-    await router.push({ name: 'conversas', query: { conversa: conversa.id } });
-  } catch (e) {
-    notificarErro(e, 'Nenhuma conversa WhatsApp ligada a este negócio.');
-  } finally {
-    abrindoConversa.value = false;
-  }
-}
-
 async function salvarValorNegocio() {
+  delete erros.valorNegocio;
   const valor = parsearMoeda(valorNegocio.value);
   if (!valor) {
-    notificarErro(new Error('Informe um valor válido.'));
+    erros.valorNegocio = 'Informe um valor válido';
     return;
   }
-  if (valor === op.value?.valorEstimado) return;
+  if (valor === op.value?.valorEstimado) {
+    erros.valorNegocio = 'Altere o valor para salvar';
+    return;
+  }
   salvandoValor.value = true;
   try {
     await servicoOportunidades.atualizar(id.value, { valorEstimado: valor });
@@ -621,20 +566,102 @@ async function salvarValorNegocio() {
     salvandoValor.value = false;
   }
 }
-
-function irParaOrcamento() {
-  document.getElementById('painel-orcamento')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+function iniciarEdicaoParceiros() {
+  const atual = op.value;
+  if (!atual) return;
+  formParceiros.value = {
+    origemNegocio: atual.origemNegocio ?? OrigemNegocio.CLIENTE_DIRETO,
+    parceiroId: atual.parceiroId ?? null,
+    parceiroNome: atual.parceiro?.nome ?? '',
+    rtNegocio: atual.rtNegocio != null ? String(atual.rtNegocio) : '',
+    parceiro2Id: atual.parceiro2Id ?? null,
+    parceiro2Nome: atual.parceiro2?.nome ?? '',
+    rtNegocio2: atual.rtNegocio2 != null ? String(atual.rtNegocio2) : '',
+  };
+  delete erros.parceiroId;
+  delete erros.parceiro2Id;
+  modalParceirosAberto.value = true;
 }
-
+async function onParceiroEdit(contato: { id: string; nome: string }) {
+  formParceiros.value.parceiroNome = contato.nome;
+  if (!podeVerComissoes.value) return;
+  try {
+    const p = await servicoContatos.obter(contato.id);
+    if (p.rtPadrao != null) formParceiros.value.rtNegocio = String(p.rtPadrao);
+  } catch {}
+}
+async function onParceiro2Edit(contato: { id: string; nome: string }) {
+  formParceiros.value.parceiro2Nome = contato.nome;
+  if (!podeVerComissoes.value) return;
+  try {
+    const p = await servicoContatos.obter(contato.id);
+    if (p.rtPadrao != null) formParceiros.value.rtNegocio2 = String(p.rtPadrao);
+  } catch {}
+}
+function removerParceiro2() {
+  formParceiros.value.parceiro2Id = null;
+  formParceiros.value.parceiro2Nome = '';
+  formParceiros.value.rtNegocio2 = '';
+}
+async function salvarParceiros() {
+  delete erros.parceiroId;
+  delete erros.parceiro2Id;
+  const f = formParceiros.value;
+  if (f.origemNegocio === OrigemNegocio.VIA_PARCEIRO && !f.parceiroId) {
+    erros.parceiroId = 'Selecione o parceiro';
+  }
+  if (f.parceiro2Id && f.parceiro2Id === f.parceiroId) {
+    erros.parceiro2Id = 'Os dois parceiros devem ser diferentes';
+  }
+  if (erros.parceiroId || erros.parceiro2Id) return;
+  salvandoParceiros.value = true;
+  try {
+    const payload: Record<string, unknown> = {
+      origemNegocio: f.origemNegocio,
+    };
+    if (f.origemNegocio === OrigemNegocio.VIA_PARCEIRO) {
+      payload.parceiroId = f.parceiroId;
+      payload.parceiro2Id = f.parceiro2Id || null;
+      // RT só com VER_COMISSOES — senão o interceptor bloqueia o PATCH.
+      if (podeVerComissoes.value) {
+        payload.rtNegocio =
+          f.rtNegocio !== '' ? Number(String(f.rtNegocio).replace(',', '.')) : null;
+        payload.rtNegocio2 = f.parceiro2Id
+          ? f.rtNegocio2 !== ''
+            ? Number(String(f.rtNegocio2).replace(',', '.'))
+            : null
+          : null;
+      }
+    } else {
+      payload.parceiroId = null;
+      payload.parceiro2Id = null;
+    }
+    await servicoOportunidades.atualizar(id.value, payload as Partial<Oportunidade>);
+    sucesso('Parceiros atualizados.');
+    modalParceirosAberto.value = false;
+    await refetch();
+    await queryClient.invalidateQueries({ queryKey: ['pipeline'] });
+  } catch (e) {
+    notificarErro(e);
+  } finally {
+    salvandoParceiros.value = false;
+  }
+}
+function irParaOrcamento() {
+  document
+    .getElementById('painel-orcamento')
+    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 function abrirEnviarOrcamento() {
   if (!op.value) return;
   valorOrcamento.value =
     op.value.valorEstimado != null ? formatarValorDigitado(op.value.valorEstimado) : '';
   arquivoOrcamento.value = null;
   textoOrcamento.value = montarTextoOrcamento(op.value);
+  delete erros.valorOrcamento;
+  delete erros.textoOrcamento;
   modalOrcamentoAberto.value = true;
 }
-
 watch(valorOrcamento, (bruto) => {
   if (!modalOrcamentoAberto.value) return;
   const n = parsearMoeda(bruto);
@@ -654,38 +681,27 @@ watch(valorOrcamento, (bruto) => {
     textoOrcamento.value = `${atual}\n\n${linha}`;
   }
 });
-
 function aoEscolherArquivo(evento: Event) {
   const input = evento.target as HTMLInputElement;
   arquivoOrcamento.value = input.files?.[0] ?? null;
 }
-
 function limparArquivoOrcamento() {
   arquivoOrcamento.value = null;
   if (inputArquivoOrcamento.value) inputArquivoOrcamento.value.value = '';
 }
-
 async function enviarOrcamento() {
   const texto = textoOrcamento.value.trim();
   const valor = parsearMoeda(valorOrcamento.value);
-  if (!valor) {
-    notificarErro(new Error('Informe o valor do orçamento.'));
-    return;
-  }
-  if (!texto) {
-    notificarErro(new Error('Informe o texto do orçamento.'));
-    return;
-  }
-
+  delete erros.valorOrcamento;
+  delete erros.textoOrcamento;
+  if (!valor) erros.valorOrcamento = 'Informe o valor do orçamento';
+  if (!texto) erros.textoOrcamento = 'Informe o texto do orçamento';
+  if (erros.valorOrcamento || erros.textoOrcamento || !valor) return;
   enviandoOrcamento.value = true;
   try {
     let arquivoId: string | undefined;
     if (arquivoOrcamento.value) {
-      const salvo = await servicoArquivos.enviar(
-        arquivoOrcamento.value,
-        'ORCAMENTO',
-        id.value,
-      );
+      const salvo = await servicoArquivos.enviar(arquivoOrcamento.value, 'ORCAMENTO', id.value);
       arquivoId = salvo.id;
     }
     await servicoConversas.enviarOrcamento(id.value, { texto, valorEstimado: valor, arquivoId });
@@ -700,7 +716,6 @@ async function enviarOrcamento() {
     enviandoOrcamento.value = false;
   }
 }
-
 async function excluir() {
   excluindo.value = true;
   try {
@@ -730,7 +745,6 @@ async function excluir() {
       <Skeleton class="h-24 w-full" />
       <Skeleton class="h-64 w-full" />
     </div>
-
     <template v-else-if="op">
       <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -746,22 +760,11 @@ async function excluir() {
             >
               {{ rotuloSituacao }}
             </span>
-            <span v-if="op.categoria" class="text-sm text-texto-secundario">{{ op.categoria.nome }}</span>
-            <span v-if="op.origemNegocio === 'VIA_PARCEIRO'" class="text-sm text-texto-secundario">
-              · Via parceiro{{ op.parceiro ? `: ${op.parceiro.nome}` : '' }}
-            </span>
-            <span v-else-if="op.origemNegocio === 'CLIENTE_DIRETO'" class="text-sm text-texto-secundario">
-              · Cliente direto
-            </span>
-            <span v-else-if="op.origem" class="text-sm text-texto-secundario">· Origem: {{ op.origem }}</span>
-            <span v-if="op.rtNegocio != null" class="text-sm text-texto-secundario">
-              · RT {{ Number(op.rtNegocio) }}%
-            </span>
+            <span v-if="op.categoria" class="text-sm text-texto-secundario">{{
+              op.categoria.nome
+            }}</span>
           </div>
-          <p
-            v-if="op.obraLogradouro || op.obraCidade"
-            class="mt-2 text-sm text-texto-secundario"
-          >
+          <p v-if="op.obraLogradouro || op.obraCidade" class="mt-2 text-sm text-texto-secundario">
             Obra:
             {{
               [op.obraLogradouro, op.obraNumero, op.obraBairro, op.obraCidade, op.obraUf]
@@ -777,17 +780,6 @@ async function excluir() {
           </ul>
         </div>
         <div class="flex items-center gap-2">
-          <Button
-            variante="contorno"
-            title="Abrir conversa"
-            aria-label="Abrir conversa"
-            :disabled="abrindoConversa"
-            :carregando="abrindoConversa"
-            @click="abrirConversa"
-          >
-            <MessagesSquare class="size-4" />
-            Abrir conversa
-          </Button>
           <Button
             v-if="emEtapaOrcamento"
             variante="primario"
@@ -815,7 +807,7 @@ async function excluir() {
             <CardHeader>
               <CardTitle class="flex items-center gap-2">
                 <MessageSquare class="size-4 text-dourado-hover" />
-                Pedido do cliente
+                Necessidade do cliente
               </CardTitle>
             </CardHeader>
             <CardContent class="space-y-4">
@@ -833,9 +825,11 @@ async function excluir() {
                       <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0">
                           <p class="text-[11px] font-medium text-texto-secundario">
-                            Pedido {{ indice + 1 }}
+                            Ajuste {{ indice + 1 }}
                           </p>
-                          <p class="mt-1 whitespace-pre-wrap text-sm text-texto">{{ item.texto }}</p>
+                          <p class="mt-1 whitespace-pre-wrap text-sm text-texto">
+                            {{ item.texto }}
+                          </p>
                         </div>
                         <Badge :variante="item.status === 'corrigido' ? 'sucesso' : 'alerta'">
                           {{ item.status === 'corrigido' ? 'Corrigido' : 'Pendente' }}
@@ -858,19 +852,28 @@ async function excluir() {
                   </p>
                 </div>
                 <div v-else-if="op.descricao?.trim()">
-                  <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-texto-secundario">
+                  <p
+                    class="mb-1 text-xs font-semibold uppercase tracking-wide text-texto-secundario"
+                  >
                     Informações
                   </p>
                   <p class="whitespace-pre-wrap text-sm text-texto">{{ op.descricao }}</p>
                 </div>
-                <dl v-if="infosPedido.length" class="grid gap-3 sm:grid-cols-2">
+                <dl
+                  v-if="auth.temModulo('config_avancada') && infosPedido.length"
+                  class="grid gap-3 sm:grid-cols-2"
+                >
                   <div v-for="[chave, valor] in infosPedido" :key="chave">
                     <dt class="text-xs text-texto-secundario">{{ rotuloCampo(chave) }}</dt>
-                    <dd class="text-sm font-medium text-texto">{{ formatarValorCampo(chave, valor) }}</dd>
+                    <dd class="text-sm font-medium text-texto">
+                      {{ formatarValorCampo(chave, valor) }}
+                    </dd>
                   </div>
                 </dl>
                 <div v-for="grupo in gruposArquivosPedido" :key="grupo.tipo" class="space-y-2">
-                  <p class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-texto-secundario">
+                  <p
+                    class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-texto-secundario"
+                  >
                     <Paperclip class="size-3.5" />
                     {{ grupo.titulo }}
                   </p>
@@ -888,7 +891,9 @@ async function excluir() {
                         :disabled="abrindoArquivoId === arquivo.id"
                         @click="abrirArquivoPedido(arquivo.id)"
                       >
-                        <span class="min-w-0 truncate text-sm font-medium underline decoration-dourado/50 underline-offset-2">
+                        <span
+                          class="min-w-0 truncate text-sm font-medium underline decoration-dourado/50 underline-offset-2"
+                        >
                           {{ arquivo.nome }}
                         </span>
                         <span class="shrink-0 text-xs text-texto-secundario">
@@ -900,8 +905,7 @@ async function excluir() {
                 </div>
               </template>
               <p v-else class="text-sm text-texto-secundario">
-                Ainda não há detalhes do pedido. Quando o bot (ou o time) coletar a necessidade e os
-                campos do orçamento, eles aparecem aqui para o vendedor montar a proposta.
+                Nenhuma necessidade informada para este negócio.
               </p>
             </CardContent>
           </Card>
@@ -917,21 +921,6 @@ async function excluir() {
 
           <PainelPedidos :oportunidade-id="op.id" @atualizado="refetch()" />
 
-          <!-- Legado: emissão a partir do orçamento. Ecolume usa Emitir NF-e no pedido (ECOL-24). -->
-          <div v-if="!ecolume" id="painel-nota-fiscal">
-            <PainelNotaFiscal
-              :oportunidade-id="op.id"
-              :orcamento-id="orcamentoResumo?.id ?? null"
-              :orcamento-convertido="orcamentoResumo?.status === 'CONVERTIDO'"
-              :orcamento-elegivel="
-                !!orcamentoResumo &&
-                orcamentoResumo.itens.length > 0 &&
-                ['RASCUNHO', 'ENVIADO', 'ACEITO', 'CONVERTIDO'].includes(orcamentoResumo.status)
-              "
-              :oportunidade-ganha="op.etapa?.tipo === 'GANHA'"
-            />
-          </div>
-
           <Card>
             <CardHeader>
               <CardTitle class="flex items-center gap-2">
@@ -941,38 +930,7 @@ async function excluir() {
             </CardHeader>
             <CardContent class="space-y-6">
               <div
-                v-if="!ecolume && emNegociacao"
-                class="rounded-lg border border-dourado/35 bg-dourado/8 p-4"
-              >
-                <p class="text-sm font-semibold text-texto">Como ficou a proposta?</p>
-                <p class="mt-1 text-sm text-texto-secundario">
-                  Depois do orçamento, registre o desfecho para avançar a linha do tempo.
-                </p>
-                <div class="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    v-if="etapaGanha"
-                    variante="primario"
-                    :disabled="!!movendoEtapaId"
-                    :carregando="movendoEtapaId === etapaGanha.id"
-                    @click="irParaEtapa(etapaGanha.id)"
-                  >
-                    <CircleCheck class="size-4" />
-                    {{ etapaGanha.nome }}
-                  </Button>
-                  <Button
-                    v-if="etapaPerdida"
-                    variante="contorno"
-                    :disabled="!!movendoEtapaId"
-                    :carregando="movendoEtapaId === etapaPerdida.id"
-                    @click="pedirDesfechoPerdido"
-                  >
-                    <CircleX class="size-4" />
-                    {{ etapaPerdida.nome }}
-                  </Button>
-                </div>
-              </div>
-              <div
-                v-else-if="emPosVendaEcolume"
+                v-if="emPosVendaComercial"
                 class="rounded-lg border border-borda bg-marfim/60 p-4"
               >
                 <p class="text-sm font-semibold text-texto">Pré-venda concluída neste negócio</p>
@@ -983,14 +941,9 @@ async function excluir() {
                 </p>
               </div>
               <p v-else class="text-sm text-texto-secundario">
-                <template v-if="ecolume">
-                  Pré-venda: Novo contato → Orçamento em aberto → Perdido (ou vira pedido).
-                  Você trabalha; a ARCCO atualiza pelo orçamento e pela conversão.
-                </template>
-                <template v-else>
-                  O progresso é atualizado pelas ações realizadas. Você trabalha; a ARCCO registra a
-                  história.
-                </template>
+                <AjudaTermo termo="pre_venda">Pré-venda</AjudaTermo>: Novo contato → Orçamento em
+                aberto. Desfecho: pedido gerado ou negócio perdido. Você trabalha; a ARCCO atualiza
+                pelo orçamento e pela conversão.
               </p>
               <ol v-if="passosProcesso.length" class="relative">
                 <li
@@ -1008,8 +961,9 @@ async function excluir() {
                         'border-borda bg-branco text-texto-secundario': passo.estado === 'futura',
                       }"
                     >
-                      <Check v-if="passo.estado === 'feita'" class="size-3.5" />
-                      <template v-else>{{ indice + 1 }}</template>
+                      <Check v-if="passo.estado === 'feita'" class="size-3.5" /><template v-else>{{
+                        indice + 1
+                      }}</template>
                     </span>
                     <span
                       v-if="indice < passosProcesso.length - 1"
@@ -1023,9 +977,7 @@ async function excluir() {
                   >
                     <p
                       class="text-sm font-medium"
-                      :class="
-                        passo.estado === 'futura' ? 'text-texto-secundario' : 'text-texto'
-                      "
+                      :class="passo.estado === 'futura' ? 'text-texto-secundario' : 'text-texto'"
                     >
                       {{ passo.etapa.nome }}
                       <span
@@ -1035,7 +987,10 @@ async function excluir() {
                         agora
                       </span>
                     </p>
-                    <p v-if="passo.chegada && passo.estado !== 'futura'" class="mt-0.5 text-xs text-texto-secundario">
+                    <p
+                      v-if="passo.chegada && passo.estado !== 'futura'"
+                      class="mt-0.5 text-xs text-texto-secundario"
+                    >
                       {{ formatarDataHora(passo.chegada.criadoEm) }}
                       · {{ ROTULO_ORIGEM[passo.chegada.origem] ?? passo.chegada.origem }}
                     </p>
@@ -1043,7 +998,11 @@ async function excluir() {
                       v-else-if="passo.estado === 'futura'"
                       class="mt-0.5 text-xs text-dourado-hover"
                     >
-                      Próxima etapa possível
+                      {{
+                        passo.etapa.chaveSistema === ChaveEtapaSistema.PERDIDO
+                          ? 'Desfecho alternativo'
+                          : 'Próxima etapa possível'
+                      }}
                     </p>
                   </div>
                 </li>
@@ -1061,34 +1020,15 @@ async function excluir() {
                   >
                     <span class="absolute -left-[5px] top-1 size-2 rounded-full bg-dourado" />
                     <p class="font-medium">{{ item.titulo }}</p>
-                    <p v-if="item.descricao" class="mt-0.5 text-xs text-texto-secundario">{{ item.descricao }}</p>
+                    <p v-if="item.descricao" class="mt-0.5 text-xs text-texto-secundario">
+                      {{ item.descricao }}
+                    </p>
                     <p class="mt-1 text-[11px] text-texto-secundario">
                       {{ formatarDataHora(item.criadoEm) }} · {{ rotuloOrigem(item.origem) }}
                     </p>
                   </li>
                 </ul>
               </div>
-
-              <details
-                v-if="!ecolume"
-                class="border-t border-borda pt-4 text-xs text-texto-secundario"
-              >
-                <summary class="cursor-pointer select-none hover:text-texto">Corrigir etapa manualmente</summary>
-                <p class="mt-2">Use somente para corrigir uma informação incorreta.</p>
-                <div class="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    v-for="passo in passosProcesso"
-                    :key="passo.etapa.id"
-                    variante="contorno"
-                    tamanho="sm"
-                    :disabled="passo.estado === 'atual' || !!movendoEtapaId"
-                    :carregando="movendoEtapaId === passo.etapa.id"
-                    @click="irParaEtapa(passo.etapa.id)"
-                  >
-                    {{ passo.etapa.nome }}
-                  </Button>
-                </div>
-              </details>
             </CardContent>
           </Card>
         </div>
@@ -1098,7 +1038,7 @@ async function excluir() {
           <CardContent class="space-y-3 text-sm">
             <div class="space-y-1">
               <p class="text-xs font-medium uppercase tracking-wide text-texto-secundario">
-                Pedido
+                Negócio
               </p>
               <p class="font-medium text-texto">{{ op.codigo }}</p>
             </div>
@@ -1116,47 +1056,14 @@ async function excluir() {
                   </span>
                 </p>
               </div>
-
-              <div class="space-y-1.5">
-                <p class="text-xs font-medium uppercase tracking-wide text-texto-secundario">
-                  Itens do orçamento
-                </p>
-                <ul class="divide-y divide-borda/70 rounded-sm border border-borda/70">
-                  <li
-                    v-for="item in orcamentoResumo.itens"
-                    :key="item.id"
-                    class="flex items-start justify-between gap-2 px-2.5 py-2"
-                  >
-                    <div class="min-w-0">
-                      <p class="truncate text-texto">{{ item.nome }}</p>
-                      <p class="text-xs text-texto-secundario">
-                        {{ item.quantidade }} {{ item.unidade }}
-                        · {{ formatarMoeda(item.precoUnitario) }}
-                      </p>
-                    </div>
-                    <p class="shrink-0 font-medium text-texto">
-                      {{ formatarMoeda(item.totalLinha) }}
-                    </p>
-                  </li>
-                </ul>
-                <div class="flex items-baseline justify-between pt-1">
-                  <span class="text-texto-secundario">Total</span>
-                  <span class="text-base font-semibold text-texto">
-                    {{ formatarMoeda(orcamentoResumo.total) }}
-                  </span>
-                </div>
-                <p class="text-xs text-texto-secundario">
-                  Valor e quantidades vêm do orçamento (atualizam ao salvar/enviar).
-                </p>
-              </div>
             </template>
-
             <div v-else class="space-y-1.5">
               <Label for="valor-negocio">Valor do negócio</Label>
               <div class="flex gap-2">
                 <Input
                   id="valor-negocio"
                   v-model="valorNegocio"
+                  :invalido="!!erros.valorNegocio"
                   mascara="moeda"
                   placeholder="0,00"
                   autocomplete="off"
@@ -1165,31 +1072,25 @@ async function excluir() {
                 <Button
                   variante="primario"
                   class="h-10 shrink-0"
-                  :disabled="!valorNegocioAlterado || salvandoValor"
+                  :disabled="salvandoValor"
                   :carregando="salvandoValor"
                   @click="salvarValorNegocio"
                 >
                   Salvar
                 </Button>
               </div>
+              <MensagemErro :mensagem="erros.valorNegocio" />
               <p class="text-xs text-texto-secundario">
                 Sem orçamento ainda — informe o valor manualmente ou crie um orçamento.
               </p>
             </div>
 
             <RouterLink
-              v-if="op.contato"
+              v-if="op.contato && auth.temModulo('clientes')"
               :to="`/app/contatos/${op.contato.id}`"
               class="flex items-center gap-2 hover:text-dourado-hover"
             >
               <User class="size-4 text-texto-secundario" /> {{ op.contato.nome }}
-            </RouterLink>
-            <RouterLink
-              v-if="op.obra"
-              :to="`/app/obras/${op.obra.id}`"
-              class="flex items-center gap-2 hover:text-dourado-hover"
-            >
-              <Building2 class="size-4 text-texto-secundario" /> {{ op.obra.nome }}
             </RouterLink>
             <p v-if="op.responsavel" class="flex items-center gap-2">
               <Flag class="size-4 text-texto-secundario" /> {{ op.responsavel.nome }}
@@ -1198,10 +1099,120 @@ async function excluir() {
               <Calendar class="size-4 text-texto-secundario" />
               Previsão: {{ formatarData(op.previsaoFechamento) }}
             </p>
+
+            <div v-if="auth.temModulo('parceiros')" class="space-y-2 border-t border-borda/70 pt-3">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-xs font-medium uppercase tracking-wide text-texto-secundario">
+                  Origem
+                </p>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 text-xs text-texto-secundario hover:text-texto"
+                  @click="iniciarEdicaoParceiros"
+                >
+                  <Pencil class="size-3" />
+                  Editar
+                </button>
+              </div>
+              <p class="text-sm text-texto">{{ origemRotulo ?? '—' }}</p>
+              <ul v-if="linhasParceiros.length" class="space-y-1.5">
+                <li
+                  v-for="linha in linhasParceiros"
+                  :key="linha.id"
+                  class="flex items-center gap-2 text-sm text-texto"
+                >
+                  <Handshake class="size-4 shrink-0 text-texto-secundario" />
+                  <span class="min-w-0 truncate">{{ linha.nome }}</span>
+                  <span
+                    v-if="podeVerComissoes && linha.rt != null"
+                    class="shrink-0 text-texto-secundario"
+                  >
+                    {{ linha.rt }}%
+                  </span>
+                </li>
+              </ul>
+            </div>
           </CardContent>
         </Card>
       </div>
     </template>
+
+    <Dialog v-model="modalParceirosAberto" titulo="Origem do negócio" tamanho="md">
+      <div class="space-y-4">
+        <div class="space-y-1.5">
+          <Label obrigatorio>Origem</Label>
+          <Select v-model="formParceiros.origemNegocio" :opcoes="opcoesOrigemNegocio" />
+        </div>
+
+        <template v-if="formParceiros.origemNegocio === 'VIA_PARCEIRO'">
+          <div class="space-y-3">
+            <div class="space-y-1.5">
+              <Label obrigatorio>Parceiro</Label>
+              <div class="flex gap-2">
+                <div class="min-w-0 flex-1">
+                  <SeletorContato
+                    v-model="formParceiros.parceiroId"
+                    :invalido="!!erros.parceiroId"
+                    :rotulo-inicial="formParceiros.parceiroNome"
+                    somente-parceiros
+                    @selecionado="onParceiroEdit"
+                  />
+                </div>
+                <div v-if="podeVerComissoes" class="w-20 shrink-0 space-y-1">
+                  <Input
+                    v-model="formParceiros.rtNegocio"
+                    placeholder="RT %"
+                    class="text-center"
+                    title="RT %"
+                  />
+                </div>
+              </div>
+              <MensagemErro :mensagem="erros.parceiroId" />
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <Label>Segundo parceiro</Label>
+                <button
+                  v-if="formParceiros.parceiro2Id"
+                  type="button"
+                  class="text-xs text-texto-secundario hover:text-texto"
+                  @click="removerParceiro2"
+                >
+                  Remover
+                </button>
+              </div>
+              <div class="flex gap-2">
+                <div class="min-w-0 flex-1">
+                  <SeletorContato
+                    :key="`p2-${formParceiros.parceiro2Id ?? 'vazio'}`"
+                    v-model="formParceiros.parceiro2Id"
+                    :invalido="!!erros.parceiro2Id"
+                    :rotulo-inicial="formParceiros.parceiro2Nome"
+                    somente-parceiros
+                    placeholder="Opcional…"
+                    @selecionado="onParceiro2Edit"
+                  />
+                </div>
+                <div v-if="podeVerComissoes && formParceiros.parceiro2Id" class="w-20 shrink-0">
+                  <Input
+                    v-model="formParceiros.rtNegocio2"
+                    placeholder="RT %"
+                    class="text-center"
+                    title="RT %"
+                  />
+                </div>
+              </div>
+              <MensagemErro :mensagem="erros.parceiro2Id" />
+            </div>
+          </div>
+        </template>
+      </div>
+      <template #rodape>
+        <Button variante="secundario" @click="modalParceirosAberto = false">Cancelar</Button>
+        <Button :carregando="salvandoParceiros" @click="salvarParceiros">Salvar</Button>
+      </template>
+    </Dialog>
 
     <Dialog
       v-model="modalOrcamentoAberto"
@@ -1211,14 +1222,18 @@ async function excluir() {
     >
       <div class="space-y-4">
         <div class="space-y-1.5">
-          <Label>Valor do orçamento</Label>
+          <Label obrigatorio>Valor do orçamento</Label>
           <Input
             v-model="valorOrcamento"
             mascara="moeda"
             placeholder="0,00"
             autocomplete="off"
+            :invalido="!!erros.valorOrcamento"
           />
-          <p class="text-xs text-texto-secundario">Esse valor é o que aparece no card do negócio.</p>
+          <MensagemErro :mensagem="erros.valorOrcamento" />
+          <p class="text-xs text-texto-secundario">
+            Esse valor é o que aparece no card do negócio.
+          </p>
         </div>
         <div class="space-y-1.5">
           <Label>Arquivo (PDF ou imagem)</Label>
@@ -1239,18 +1254,29 @@ async function excluir() {
               <Paperclip class="size-4" />
               {{ arquivoOrcamento ? 'Trocar arquivo' : 'Anexar arquivo' }}
             </Button>
-            <span v-if="arquivoOrcamento" class="flex min-w-0 items-center gap-1.5 text-sm text-texto">
+            <span
+              v-if="arquivoOrcamento"
+              class="flex min-w-0 items-center gap-1.5 text-sm text-texto"
+            >
               <span class="truncate">{{ arquivoOrcamento.name }}</span>
-              <button type="button" class="text-texto-secundario hover:text-erro" @click="limparArquivoOrcamento">
+              <button
+                type="button"
+                class="text-texto-secundario hover:text-erro"
+                @click="limparArquivoOrcamento"
+              >
                 <X class="size-3.5" />
-              </button>
-            </span>
-            <span v-else class="text-xs text-texto-secundario">Opcional</span>
+              </button> </span
+            ><span v-else class="text-xs text-texto-secundario">Opcional</span>
           </div>
         </div>
         <div class="space-y-1.5">
-          <Label>Mensagem</Label>
-          <Textarea v-model="textoOrcamento" class="min-h-56 font-mono text-sm" />
+          <Label obrigatorio>Mensagem</Label>
+          <Textarea
+            v-model="textoOrcamento"
+            class="min-h-56 font-mono text-sm"
+            :invalido="!!erros.textoOrcamento"
+          />
+          <MensagemErro :mensagem="erros.textoOrcamento" />
         </div>
       </div>
       <template #rodape>
@@ -1267,16 +1293,18 @@ async function excluir() {
       :descricao="`Informe o motivo para mover o negócio para ${etapaPerdida?.nome ?? 'perdido'}.`"
     >
       <div class="space-y-1.5">
-        <Label for="motivo-perda">Motivo</Label>
-        <Textarea id="motivo-perda" v-model="motivoPerda" placeholder="Ex.: preço, prazo, fechou com outro..." />
+        <Label for="motivo-perda" obrigatorio>Motivo</Label>
+        <Textarea
+          id="motivo-perda"
+          v-model="motivoPerda"
+          :invalido="!!erros.motivoPerda"
+          placeholder="Ex.: preço, prazo, fechou com outro..."
+        />
+        <MensagemErro :mensagem="erros.motivoPerda" />
       </div>
       <template #rodape>
         <Button variante="secundario" @click="modalPerdaAberto = false">Cancelar</Button>
-        <Button
-          variante="perigo"
-          :carregando="!!movendoEtapaId"
-          @click="confirmarPerda"
-        >
+        <Button variante="perigo" :carregando="!!movendoEtapaId" @click="confirmarPerda">
           {{ etapaPerdida?.nome ?? 'Registrar' }}
         </Button>
       </template>

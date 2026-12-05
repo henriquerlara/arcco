@@ -13,6 +13,8 @@ import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Switch from '@/components/ui/Switch.vue';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 import SeletorProduto from '@/components/formularios/SeletorProduto.vue';
 import {
   servicoArquivos,
@@ -25,28 +27,29 @@ import { useNotificacao } from '@/composables/useNotificacao';
 import { formatarMoeda, formatarData } from '@/composables/formatadores';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import type { Produto } from '@/types';
-
-withDefaults(defineProps<{ embutido?: boolean }>(), { embutido: false });
-const emit = defineEmits<{ (e: 'importado'): void }>();
-
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
+withDefaults(
+  defineProps<{
+    embutido?: boolean;
+  }>(),
+  { embutido: false },
+);
+const emit = defineEmits<{
+  (e: 'importado'): void;
+}>();
 type DecisaoLocal = DecisaoItem & {
   descricaoComercial: string;
   precisaCustoRef: boolean;
 };
-
 const auth = useAutenticacaoStore();
-const podeImportar = computed(() =>
-  auth.temPermissaoComercial(PermissaoComercial.IMPORTAR_XML),
-);
+const podeImportar = computed(() => auth.temPermissaoComercial(PermissaoComercial.IMPORTAR_XML));
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
-
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: ['notas-entrada'],
   queryFn: () => servicoNotasEntrada.listar(),
 });
 const notas = computed(() => data.value ?? []);
-
 const arrastando = ref(false);
 const processando = ref(false);
 const confirmando = ref(false);
@@ -57,8 +60,8 @@ const xmlAtual = ref('');
 const conferencia = ref<ConferenciaNota | null>(null);
 const aliquotaSt = ref(0);
 const decisoes = reactive<Record<number, DecisaoLocal>>({});
-
 function inicializarDecisoes(prev: ConferenciaNota) {
+  limparErros(erros);
   for (const key of Object.keys(decisoes)) delete decisoes[Number(key)];
   for (const item of prev.itens) {
     decisoes[item.numeroItem] = {
@@ -72,7 +75,6 @@ function inicializarDecisoes(prev: ConferenciaNota) {
     };
   }
 }
-
 async function lerArquivo(file: File) {
   if (!file.name.toLowerCase().endsWith('.xml') && file.type && !file.type.includes('xml')) {
     notificarErro(new Error('Envie um arquivo XML'));
@@ -94,24 +96,20 @@ async function lerArquivo(file: File) {
     processando.value = false;
   }
 }
-
 function onDrop(ev: DragEvent) {
   arrastando.value = false;
   const file = ev.dataTransfer?.files?.[0];
   if (file) void lerArquivo(file);
 }
-
 function onFileInput(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const file = input.files?.[0];
   if (file) void lerArquivo(file);
   input.value = '';
 }
-
 function itemConferencia(numeroItem: number): ConferenciaItem | undefined {
   return conferencia.value?.itens.find((i) => i.numeroItem === numeroItem);
 }
-
 function aoMudarAcao(numeroItem: number, acao: DecisaoItem['acao']) {
   const d = decisoes[numeroItem];
   const item = itemConferencia(numeroItem);
@@ -136,7 +134,6 @@ function aoMudarAcao(numeroItem: number, acao: DecisaoItem['acao']) {
     }
   }
 }
-
 function aoSelecionarProduto(numeroItem: number, produto: Produto | null) {
   const d = decisoes[numeroItem];
   const item = itemConferencia(numeroItem);
@@ -150,35 +147,47 @@ function aoSelecionarProduto(numeroItem: number, produto: Produto | null) {
   if (!d.descricaoComercial?.trim()) {
     d.descricaoComercial = produto.nome;
   }
-  // Sem custoMedio na lista (ECOL-26a), usa a dica do preview se for o mesmo produto.
+  // Sem custoMedio na lista (), usa a dica do preview se for o mesmo produto.
   d.precisaCustoRef =
     produto.controlaEstoque &&
     (item?.produtoReconhecido?.id === produto.id
       ? Boolean(item.precisaCustoReferenciaSaldo)
       : produto.estoqueAtual > 0);
 }
-
 function mostrarSeletor(d: DecisaoLocal, item: ConferenciaItem): boolean {
   return d.acao === 'vincular' || (d.acao === 'reconhecido' && Boolean(item.produtoReconhecido));
 }
-
-function podeConfirmar(): boolean {
+const erros = criarErrosFormulario();
+function validarConferencia(): boolean {
+  limparErros(erros);
   if (!conferencia.value) return false;
   for (const item of conferencia.value.itens) {
     const d = decisoes[item.numeroItem];
-    if (!d) return false;
-    if (d.acao === 'vincular' && !d.produtoId) return false;
-    if (d.acao === 'reconhecido' && !d.produtoId && !item.produtoReconhecido) return false;
-    if (d.precisaCustoRef && d.controlaEstoque && (d.custoReferenciaSaldo == null || d.custoReferenciaSaldo < 0)) {
-      return false;
+    if (!d) continue;
+    if (
+      (d.acao === 'vincular' && !d.produtoId) ||
+      (d.acao === 'reconhecido' && !d.produtoId && !item.produtoReconhecido)
+    ) {
+      erros[`produto-${item.numeroItem}`] = 'Selecione o produto para vincular';
+    }
+    if (
+      d.precisaCustoRef &&
+      d.controlaEstoque &&
+      (d.custoReferenciaSaldo == null || d.custoReferenciaSaldo < 0)
+    ) {
+      erros[`custo-${item.numeroItem}`] = 'Informe o custo de referência do saldo (zero ou maior)';
     }
   }
-  if (conferencia.value.fornecedor.novo && (aliquotaSt.value < 0 || aliquotaSt.value > 100)) {
-    return false;
+  if (conferencia.value.fornecedor.novo) {
+    const st = Number(aliquotaSt.value);
+    if (aliquotaSt.value == null || (aliquotaSt.value as unknown) === '' || Number.isNaN(st)) {
+      erros.aliquotaSt = 'Informe a alíquota de ST do fornecedor';
+    } else if (st < 0 || st > 100) {
+      erros.aliquotaSt = 'A alíquota de ST deve estar entre 0 e 100';
+    }
   }
-  return true;
+  return !temErros(erros);
 }
-
 function montarItensDecisao(): DecisaoItem[] {
   if (!conferencia.value) return [];
   return conferencia.value.itens.map((item) => {
@@ -205,14 +214,16 @@ function montarItensDecisao(): DecisaoItem[] {
     };
   });
 }
-
 async function salvarPendente() {
   if (!conferencia.value || !xmlAtual.value || notaPendenteId.value) return;
+  limparErros(erros);
   salvandoPendente.value = true;
   try {
     await servicoNotasEntrada.salvarPendente({
       xml: xmlAtual.value,
-      aliquotaStFornecedor: conferencia.value.fornecedor.novo ? Number(aliquotaSt.value) : undefined,
+      aliquotaStFornecedor: conferencia.value.fornecedor.novo
+        ? Number(aliquotaSt.value)
+        : undefined,
       itens: montarItensDecisao(),
     });
     sucesso('Nota salva como pendente. Estoque não foi alterado.');
@@ -225,7 +236,6 @@ async function salvarPendente() {
     salvandoPendente.value = false;
   }
 }
-
 async function reabrirPendente(id: string) {
   processando.value = true;
   try {
@@ -253,9 +263,9 @@ async function reabrirPendente(id: string) {
     processando.value = false;
   }
 }
-
 async function confirmar() {
-  if (!conferencia.value || (!xmlAtual.value && !notaPendenteId.value) || !podeConfirmar()) return;
+  if (!conferencia.value || (!xmlAtual.value && !notaPendenteId.value)) return;
+  if (!validarConferencia()) return;
   confirmando.value = true;
   try {
     const itens = montarItensDecisao();
@@ -284,19 +294,17 @@ async function confirmar() {
     confirmando.value = false;
   }
 }
-
 function cancelarConferencia() {
+  limparErros(erros);
   conferencia.value = null;
   xmlAtual.value = '';
   notaPendenteId.value = null;
 }
-
 function rotuloStatusEntrada(status: string) {
   if (status === 'CONFERIDA') return 'Conferida';
   if (status === 'PENDENTE') return 'Pendente de conferência';
   return status;
 }
-
 async function baixarXml(id: string, nome: string) {
   try {
     await servicoArquivos.baixar(id, nome);
@@ -364,15 +372,23 @@ async function baixarXml(id: string, nome: string) {
           >
             Salvar pendente
           </Button>
-          <Button :carregando="confirmando" :disabled="!podeConfirmar()" @click="confirmar">
-            Confirmar importação
-          </Button>
+          <Button :carregando="confirmando" @click="confirmar"> Confirmar importação </Button>
         </div>
       </div>
 
       <div v-if="conferencia.fornecedor.novo" class="max-w-xs space-y-1.5">
-        <Label obrigatorio>ST % do fornecedor (novo)</Label>
-        <Input v-model.number="aliquotaSt" type="number" min="0" max="100" step="0.0001" />
+        <Label obrigatorio class="inline-flex items-center gap-1">
+          ST % do fornecedor (novo) <AjudaTermo termo="st_fornecedor" />
+        </Label>
+        <Input
+          v-model.number="aliquotaSt"
+          type="number"
+          min="0"
+          max="100"
+          step="0.0001"
+          :invalido="!!erros.aliquotaSt"
+        />
+        <MensagemErro :mensagem="erros.aliquotaSt" />
       </div>
       <p v-else class="text-sm text-texto-secundario">
         Fornecedor já cadastrado: {{ conferencia.fornecedor.nome }}
@@ -437,18 +453,23 @@ async function baixarXml(id: string, nome: string) {
           >
             <Label :obrigatorio="decisoes[item.numeroItem]!.acao === 'vincular'">Produto</Label>
             <SeletorProduto
+              :invalido="!!erros[`produto-${item.numeroItem}`]"
               :model-value="decisoes[item.numeroItem]!.produtoId"
               :sugerido-id="item.produtoReconhecido?.id"
               @update:model-value="
                 (id) => {
                   decisoes[item.numeroItem]!.produtoId = id;
-                  if (decisoes[item.numeroItem]!.acao === 'reconhecido' && id !== item.produtoReconhecido?.id) {
+                  if (
+                    decisoes[item.numeroItem]!.acao === 'reconhecido' &&
+                    id !== item.produtoReconhecido?.id
+                  ) {
                     decisoes[item.numeroItem]!.acao = 'vincular';
                   }
                 }
               "
               @selecionado="(p) => aoSelecionarProduto(item.numeroItem, p)"
             />
+            <MensagemErro :mensagem="erros[`produto-${item.numeroItem}`]" />
           </div>
 
           <div class="space-y-1.5 sm:col-span-2">
@@ -460,7 +481,10 @@ async function baixarXml(id: string, nome: string) {
             <span class="text-sm">Controla estoque</span>
           </div>
           <div
-            v-if="decisoes[item.numeroItem]!.precisaCustoRef && decisoes[item.numeroItem]!.controlaEstoque"
+            v-if="
+              decisoes[item.numeroItem]!.precisaCustoRef &&
+              decisoes[item.numeroItem]!.controlaEstoque
+            "
             class="space-y-1.5"
           >
             <Label obrigatorio>Custo referência do saldo</Label>
@@ -469,7 +493,9 @@ async function baixarXml(id: string, nome: string) {
               type="number"
               min="0"
               step="0.0001"
+              :invalido="!!erros[`custo-${item.numeroItem}`]"
             />
+            <MensagemErro :mensagem="erros[`custo-${item.numeroItem}`]" />
           </div>
         </template>
       </div>
@@ -485,7 +511,11 @@ async function baixarXml(id: string, nome: string) {
       descricao="Importe o XML da NF-e de compra para registrar estoque e custos."
     />
     <div v-else class="space-y-2">
-      <Card v-for="n in notas" :key="n.id" class="flex flex-wrap items-center justify-between gap-3 p-4">
+      <Card
+        v-for="n in notas"
+        :key="n.id"
+        class="flex flex-wrap items-center justify-between gap-3 p-4"
+      >
         <div>
           <p class="font-medium text-texto">
             {{ n.fornecedor.nomeCurto || n.fornecedor.nome }} · NF {{ n.numero }}/{{ n.serie }}

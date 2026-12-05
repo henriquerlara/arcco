@@ -1,4 +1,6 @@
 import {
+  ModeloPagamentoPedido,
+  type PermissaoComercial,
   ModoAtendimento,
   PrioridadeOportunidade,
   StatusConexaoWhatsApp,
@@ -11,6 +13,94 @@ import {
   IntencaoChatbot,
   EntidadeCampoPersonalizado,
 } from '@arcco/contratos';
+
+export const ROTULO_MODELO_PAGAMENTO: Record<ModeloPagamentoPedido, string> = {
+  PIX_AVISTA: 'Pix à vista',
+  CARTAO_CREDITO: 'Cartão de crédito',
+  CARTAO_DEBITO: 'Cartão de débito',
+  SINAL_RESTANTE_ENTREGA: 'Sinal + restante na entrega',
+  SINAL_BOLETOS: 'Sinal + boletos',
+  PERSONALIZADO: 'Personalizado',
+};
+
+export function rotuloStatusOrcamento(status: string): string {
+  const rotulos: Record<string, string> = {
+    RASCUNHO: 'Rascunho',
+    ENVIADO: 'Enviado',
+    ACEITO: 'Aceito',
+    CANCELADO: 'Cancelado',
+    CONVERTIDO: 'Convertido',
+    SUBSTITUIDO: 'Substituído',
+    RECUSADO: 'Recusado',
+  };
+  return rotulos[status] ?? 'Situação não identificada';
+}
+
+export function rotuloStatusPedido(status: string): string {
+  const rotulos: Record<string, string> = {
+    CONFIRMADO: 'Confirmado',
+    ABERTO: 'Aberto',
+    FINALIZADO: 'Finalizado',
+    CANCELADO: 'Cancelado',
+  };
+  return rotulos[status] ?? 'Situação não identificada';
+}
+
+export function rotuloTipoParceiro(tipo: unknown): string {
+  const rotulos: Record<string, string> = {
+    ARQUITETO_DESIGNER: 'Arquiteto/Designer',
+    INSTALADOR_ELETRICISTA: 'Instalador/Eletricista',
+    CONSTRUTORA: 'Construtora',
+  };
+  return typeof tipo === 'string' ? (rotulos[tipo] ?? 'Outro parceiro') : '—';
+}
+
+export function rotuloMovimentacaoEstoque(tipo: string): string {
+  const rotulos: Record<string, string> = {
+    ENTRADA: 'Entrada',
+    BAIXA: 'Baixa',
+    AJUSTE: 'Ajuste',
+  };
+  return rotulos[tipo] ?? 'Outro movimento';
+}
+
+export function rotuloChecklistPedido(item: { tipo: string; rotulo: string }): string {
+  return item.tipo === 'PAGAMENTO_RECEBIDO' ? 'Cliente pagou — confirmação manual' : item.rotulo;
+}
+
+const ROTULO_PERMISSAO_COMERCIAL: Record<PermissaoComercial, string> = {
+  VER_CUSTOS: 'Consultar custos e definir preços',
+  VER_FATURAMENTO: 'Consultar valores em pedidos',
+  VER_PAGAMENTOS: 'Consultar dados de pagamento',
+  VER_COMISSOES: 'Consultar e confirmar comissões',
+  AJUSTAR_ESTOQUE: 'Ajustar estoque',
+  IMPORTAR_XML: 'Importar XML de notas de entrada',
+  EMITIR_NF: 'Emitir NF-e e enviar documentos por e-mail',
+  CANCELAR_NF: 'Cancelar NF-e',
+  CARTA_CORRECAO: 'Enviar carta de correção',
+  CANCELAR_PEDIDO: 'Cancelar pedidos',
+  CONVERTER_PEDIDO: 'Converter orçamento em pedido',
+  ABA_VISAO_GERAL: 'Acessar Visão geral',
+  ABA_NEGOCIOS: 'Acessar Negócios',
+  ABA_AGENDA: 'Acessar Agenda',
+  ABA_CLIENTES: 'Acessar Clientes',
+  ABA_PARCEIROS: 'Acessar Parceiros',
+  ABA_ESTOQUE: 'Acessar Produtos, Estoque e Fornecedores',
+  ABA_FISCAL: 'Acessar Fiscal',
+  ABA_CONFIGURACOES: 'Acessar Configurações',
+  ALTERAR_PRECO: 'Alterar preços dentro do limite comercial',
+  ESCOPO_AGENDA_TODAS: 'Ver toda a agenda',
+  ESCOPO_AGENDA_PROPRIAS: 'Ver a própria agenda',
+  ESCOPO_AGENDA_ENTREGAS: 'Ver as próprias entregas',
+  VER_NEGOCIOS_TODOS: 'Ver os negócios de toda a equipe',
+  EXCLUIR_CLIENTE: 'Excluir clientes',
+  EXCLUIR_ORCAMENTO_RASCUNHO: 'Excluir orçamentos em rascunho',
+  EXCLUIR_PRODUTO: 'Excluir produtos',
+};
+
+export function rotuloPermissaoComercial(chave: string): string {
+  return ROTULO_PERMISSAO_COMERCIAL[chave as PermissaoComercial] ?? 'Permissão indisponível';
+}
 
 export const ROTULO_TIPO_CONTATO: Record<TipoContato, string> = {
   PROPRIETARIO_OBRA: 'Proprietário do projeto',
@@ -50,8 +140,8 @@ export const ROTULO_TIPO_ATIVIDADE: Record<TipoAtividade, string> = {
   VISITA: 'Visita',
 };
 
-/** Tipos da Agenda ECOLUME (§13.1). */
-export const ROTULO_TIPO_ATIVIDADE_ECOLUME: Partial<Record<TipoAtividade, string>> = {
+/** Tipos de atividade da Agenda. */
+export const ROTULO_TIPO_ATIVIDADE_COMERCIAL: Partial<Record<TipoAtividade, string>> = {
   ENTREGA: 'Entrega',
   VISITA: 'Visita',
   REUNIAO: 'Reunião',

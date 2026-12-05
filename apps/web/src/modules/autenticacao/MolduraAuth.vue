@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import MarcaArcco from '@/components/marca/MarcaArcco.vue';
-
 defineProps<{
   titulo: string;
   subtitulo?: string;
@@ -34,10 +33,14 @@ defineProps<{
         </header>
 
         <div class="relative z-10 max-w-xl py-8">
-          <p class="mb-6 text-[11px] font-semibold uppercase tracking-[0.32em] text-dourado-claro/70">
+          <p
+            class="mb-6 text-[11px] font-semibold uppercase tracking-[0.32em] text-dourado-claro/70"
+          >
             {{ chamada ?? 'Inteligência comercial' }}
           </p>
-          <h2 class="auth-heading fonte-marca text-[clamp(2.5rem,5vw,4.25rem)] leading-[0.98] text-white">
+          <h2
+            class="auth-heading fonte-marca text-[clamp(2.5rem,5vw,4.25rem)] leading-[0.98] text-white"
+          >
             {{ frase ?? 'O comercial que escuta o WhatsApp.' }}
           </h2>
           <p class="mt-7 max-w-md text-[15px] leading-relaxed text-marfim/55">
@@ -52,13 +55,13 @@ defineProps<{
               <span class="text-dourado-claro">Detectado</span>
               · prazo sexta · projeto Lourdes · prioridade alta
             </div>
-            <div class="auth-bubble auth-bubble--out">
-              OP-0042 criada · retornar amanhã 9h
-            </div>
+            <div class="auth-bubble auth-bubble--out">OP-0042 criada · retornar amanhã 9h</div>
           </div>
         </div>
 
-        <footer class="relative z-10 flex items-center justify-between text-[11px] tracking-wide text-marfim/30">
+        <footer
+          class="relative z-10 flex items-center justify-between text-[11px] tracking-wide text-marfim/30"
+        >
           <span>© {{ new Date().getFullYear() }} ARCCO</span>
           <span class="uppercase tracking-[0.2em]">Conversa → contexto → ação</span>
         </footer>
@@ -77,7 +80,9 @@ defineProps<{
             <MarcaArcco tema="claro" tamanho="lg" />
           </div>
 
-          <div class="auth-form-card border border-borda/70 bg-branco p-7 shadow-[0_40px_100px_-40px_rgba(4,28,32,0.55)] sm:p-9">
+          <div
+            class="auth-form-card border border-borda/70 bg-branco p-7 shadow-[0_40px_100px_-40px_rgba(4,28,32,0.55)] sm:p-9"
+          >
             <p class="mb-3 text-[10px] font-bold uppercase tracking-[0.28em] text-dourado-hover">
               Acesso
             </p>
@@ -122,7 +127,12 @@ defineProps<{
   inset: auto auto 0 0;
   width: 70%;
   height: 55%;
-  background: linear-gradient(115deg, transparent 20%, rgba(217, 206, 192, 0.07) 48%, transparent 72%);
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(217, 206, 192, 0.07) 48%,
+    transparent 72%
+  );
   filter: blur(2px);
   z-index: 0;
 }

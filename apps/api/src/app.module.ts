@@ -1,9 +1,12 @@
+import { PlataformaModule } from './modules/plataforma/plataforma.module';
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
+import { UuidParamPipe } from './common/validacao/uuid-param.pipe';
 import { PrismaModule } from './database/prisma.module';
 import { FiltroExcecaoGlobal } from './common/erros/filtro-excecao';
 import { AuthGuard } from './common/guards/auth.guard';
+import { ModulosEmpresaGuard } from './modules/permissoes/modulos-empresa.guard';
 import { PerfilGuard } from './common/guards/perfil.guard';
 import { AutenticacaoModule } from './modules/autenticacao/autenticacao.module';
 import { EmpresasModule } from './modules/empresas/empresas.module';
@@ -29,7 +32,6 @@ import { OrcamentosModule } from './modules/orcamentos/orcamentos.module';
 import { PedidosModule } from './modules/pedidos/pedidos.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { NotasEntradaModule } from './modules/notas-entrada/notas-entrada.module';
-import { SaudeModule } from './modules/saude/saude.module';
 import { PermissoesModule } from './modules/permissoes/permissoes.module';
 import { AuditoriaModule } from './modules/auditoria/auditoria.module';
 
@@ -46,6 +48,7 @@ import { AuditoriaModule } from './modules/auditoria/auditoria.module';
     EventosModule,
     IaModule,
     AutenticacaoModule,
+    PlataformaModule,
     EmpresasModule,
     UsuariosModule,
     CamposPersonalizadosModule,
@@ -67,12 +70,13 @@ import { AuditoriaModule } from './modules/auditoria/auditoria.module';
     PedidosModule,
     FiscalModule,
     NotasEntradaModule,
-    SaudeModule,
   ],
   providers: [
+    { provide: APP_PIPE, useClass: UuidParamPipe },
     { provide: APP_FILTER, useClass: FiltroExcecaoGlobal },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PerfilGuard },
+    { provide: APP_GUARD, useClass: ModulosEmpresaGuard },
   ],
 })
 export class AppModule {}

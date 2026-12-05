@@ -11,7 +11,6 @@ import {
   Building2,
   Target,
   MessageSquare,
-  HardHat,
   Plus,
   ShoppingBag,
   History,
@@ -26,37 +25,31 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import CardContent from '@/components/ui/CardContent.vue';
 import Badge from '@/components/ui/Badge.vue';
-import BadgeStatus from '@/components/compartilhados/BadgeStatus.vue';
 import Button from '@/components/ui/Button.vue';
 import ContatoFormulario from './ContatoFormulario.vue';
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
 import OportunidadeFormulario from '@/modules/oportunidades/OportunidadeFormulario.vue';
 import { servicoArquivos, servicoContatos } from '@/services';
-import { formatarTelefone, formatarData, formatarMoeda, iniciais } from '@/composables/formatadores';
+import {
+  formatarTelefone,
+  formatarData,
+  formatarMoeda,
+  iniciais,
+} from '@/composables/formatadores';
 import { ROTULO_TIPO_CONTATO } from '@/composables/rotulos';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
-import {
-  PerfilUsuario,
-  PersonalizacaoComercial,
-  PermissaoComercial,
-  TipoParceiro,
-} from '@arcco/contratos';
-
+import { PerfilUsuario, PermissaoComercial, TipoParceiro } from '@arcco/contratos';
 const ROTULO_TIPO_PARCEIRO: Record<string, string> = {
   [TipoParceiro.ARQUITETO_DESIGNER]: 'Arquiteto/Designer',
   [TipoParceiro.INSTALADOR_ELETRICISTA]: 'Instalador/Eletricista',
   [TipoParceiro.CONSTRUTORA]: 'Construtora',
 };
-
 const rota = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
-
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
 const veioParceiros = computed(() => rota.name === 'parceiro-detalhe');
 const podeVerPagamentos = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.VER_PAGAMENTOS),
@@ -64,14 +57,12 @@ const podeVerPagamentos = computed(() =>
 const podeVerComissoes = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.VER_COMISSOES),
 );
-
-const ficha = computed(() => (ecolume.value ? data.value?.fichaCliente : undefined));
+const ficha = computed(() => data.value?.fichaCliente);
 const mostrarParceria = computed(
-  () => ecolume.value && (veioParceiros.value || Boolean(data.value?.ehParceiro)),
+  () => auth.temModulo('parceiros') && (veioParceiros.value || Boolean(data.value?.ehParceiro)),
 );
 const extrato = computed(() => data.value?.extratoComissoes ?? []);
 const negociosAbertos = computed(() => data.value?.negociosAbertos ?? []);
-
 const ROTULO_STATUS: Record<string, string> = {
   A_PAGAR: 'A pagar',
   PAGA: 'Paga',
@@ -89,7 +80,10 @@ function varianteStatus(status: string): 'sucesso' | 'alerta' | 'erro' | 'info' 
   return 'neutro';
 }
 function resumoChecklist(
-  checklist: Array<{ concluido: boolean; aplicavel: boolean }>,
+  checklist: Array<{
+    concluido: boolean;
+    aplicavel: boolean;
+  }>,
 ): string | null {
   const aplicaveis = checklist.filter((i) => i.aplicavel);
   if (!aplicaveis.length) return null;
@@ -102,44 +96,32 @@ async function abrirArquivo(arquivoId: string) {
     notificarErro(e);
   }
 }
-
 const podeExcluir = computed(() =>
   auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR),
 );
-
 const id = computed(() => rota.params.id as string);
 const formAberto = ref(false);
 const negocioAberto = ref(false);
 const confirmarExclusao = ref(false);
 const excluindo = ref(false);
-
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['contato', id.value]),
   queryFn: () => servicoContatos.obter(id.value),
 });
-
 const contato = computed(() => data.value);
-
 const dadosPersonalizados = computed(() =>
   Object.entries(contato.value?.dadosPersonalizados ?? {}).filter(
     ([, v]) => v !== null && v !== undefined && v !== '',
   ),
 );
-
 async function excluir() {
   excluindo.value = true;
   try {
     await servicoContatos.excluir(id.value);
-    sucesso(
-      veioParceiros.value
-        ? 'Parceiro excluído.'
-        : ecolume.value
-          ? 'Cliente excluído.'
-          : 'Pessoa excluída.',
-    );
+    sucesso(veioParceiros.value ? 'Parceiro excluído.' : 'Cliente excluído.');
     await queryClient.invalidateQueries({ queryKey: ['contatos'] });
     await router.push({
-      name: veioParceiros.value ? 'parceiros' : ecolume.value ? 'clientes' : 'contatos',
+      name: veioParceiros.value ? 'parceiros' : 'clientes',
     });
   } catch (e) {
     notificarErro(e);
@@ -152,15 +134,14 @@ async function excluir() {
 <template>
   <div class="space-y-5">
     <RouterLink
-      :to="veioParceiros ? '/app/parceiros' : ecolume ? '/app/clientes' : '/app/contatos'"
+      :to="veioParceiros ? '/app/parceiros' : '/app/clientes'"
       class="inline-flex items-center gap-1.5 text-sm text-texto-secundario hover:text-texto"
     >
       <ArrowLeft class="size-4" />
-      {{ veioParceiros ? 'Parceiros' : ecolume ? 'Clientes' : 'Pessoas' }}
+      {{ veioParceiros ? 'Parceiros' : 'Clientes' }}
     </RouterLink>
 
     <EstadoErro v-if="isError" :erro="error" @tentar-novamente="refetch()" />
-
     <div v-else-if="isLoading" class="space-y-4">
       <Skeleton class="h-24 w-full" />
       <div class="grid gap-4 lg:grid-cols-3">
@@ -168,20 +149,20 @@ async function excluir() {
         <Skeleton class="h-64" />
       </div>
     </div>
-
     <template v-else-if="contato">
       <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div class="flex items-center gap-4">
-          <span class="flex size-14 items-center justify-center rounded-full bg-carvao text-lg font-semibold text-dourado-claro">
+          <span
+            class="flex size-14 items-center justify-center rounded-full bg-carvao text-lg font-semibold text-dourado-claro"
+          >
             {{ iniciais(contato.nome) }}
           </span>
           <div>
             <h1 class="text-2xl font-semibold tracking-tight text-texto">{{ contato.nome }}</h1>
             <div class="mt-1 flex flex-wrap items-center gap-2">
-              <Badge v-if="ecolume && contato.natureza" variante="dourado">
-                {{ contato.natureza === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física' }}
-              </Badge>
-              <Badge v-else variante="dourado">{{ ROTULO_TIPO_CONTATO[contato.tipo] }}</Badge>
+              <Badge v-if="contato.natureza" variante="dourado">
+                {{ contato.natureza === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física' }} </Badge
+              ><Badge v-else variante="dourado">{{ ROTULO_TIPO_CONTATO[contato.tipo] }}</Badge>
               <Badge v-if="contato.ehParceiro" variante="neutro">Parceiro</Badge>
               <span
                 v-if="contato.nomeFantasia || contato.empresaNome"
@@ -231,10 +212,12 @@ async function excluir() {
                 <div v-if="ficha.resumo.quantidadePedidos != null">
                   <dt class="text-xs text-texto-secundario">Última compra</dt>
                   <dd class="text-sm font-medium text-texto">
-                    {{ ficha.resumo.ultimaCompraEm ? formatarData(ficha.resumo.ultimaCompraEm) : '—' }}
+                    {{
+                      ficha.resumo.ultimaCompraEm ? formatarData(ficha.resumo.ultimaCompraEm) : '—'
+                    }}
                   </dd>
                 </div>
-                <div>
+                <div v-if="auth.temModulo('parceiros')">
                   <dt class="text-xs text-texto-secundario">Parceiro de origem</dt>
                   <dd class="text-sm font-medium text-texto">
                     <RouterLink
@@ -242,9 +225,8 @@ async function excluir() {
                       :to="`/app/parceiros/${ficha.resumo.parceiroOrigem.id}`"
                       class="hover:text-dourado-hover"
                     >
-                      {{ ficha.resumo.parceiroOrigem.nome }}
-                    </RouterLink>
-                    <span v-else class="text-texto-secundario">—</span>
+                      {{ ficha.resumo.parceiroOrigem.nome }} </RouterLink
+                    ><span v-else class="text-texto-secundario">—</span>
                   </dd>
                 </div>
               </dl>
@@ -263,7 +245,11 @@ async function excluir() {
             </CardHeader>
             <CardContent>
               <ul v-if="ficha.historico.length" class="divide-y divide-borda">
-                <li v-for="neg in ficha.historico" :key="neg.id" class="space-y-2 py-3 first:pt-0 last:pb-0">
+                <li
+                  v-for="neg in ficha.historico"
+                  :key="neg.id"
+                  class="space-y-2 py-3 first:pt-0 last:pb-0"
+                >
                   <RouterLink
                     :to="`/app/oportunidades/${neg.id}`"
                     class="flex items-center justify-between gap-3 hover:text-dourado-hover"
@@ -276,7 +262,10 @@ async function excluir() {
                     </span>
                     <Badge variante="neutro">Negócio</Badge>
                   </RouterLink>
-                  <ul v-if="neg.orcamentos.length || neg.pedidos.length" class="space-y-1 pl-4 text-sm">
+                  <ul
+                    v-if="neg.orcamentos.length || neg.pedidos.length"
+                    class="space-y-1 pl-4 text-sm"
+                  >
                     <li
                       v-for="orc in neg.orcamentos"
                       :key="orc.id"
@@ -287,7 +276,9 @@ async function excluir() {
                       </span>
                       <span class="flex items-center gap-2">
                         <span class="text-texto">{{ formatarMoeda(orc.total) }}</span>
-                        <Badge :variante="varianteStatus(orc.status)">{{ rotuloStatus(orc.status) }}</Badge>
+                        <Badge :variante="varianteStatus(orc.status)">{{
+                          rotuloStatus(orc.status)
+                        }}</Badge>
                       </span>
                     </li>
                     <li
@@ -296,7 +287,8 @@ async function excluir() {
                       class="flex flex-wrap items-center justify-between gap-2"
                     >
                       <span class="text-texto-secundario">
-                        Pedido {{ pedido.numero }} · {{ formatarData(pedido.finalizadoEm ?? pedido.criadoEm) }}
+                        Pedido {{ pedido.numero }} ·
+                        {{ formatarData(pedido.finalizadoEm ?? pedido.criadoEm) }}
                         <span v-if="resumoChecklist(pedido.checklist)" class="text-xs">
                           · {{ resumoChecklist(pedido.checklist) }}
                         </span>
@@ -311,7 +303,9 @@ async function excluir() {
                   </ul>
                 </li>
               </ul>
-              <p v-else class="text-sm text-texto-secundario">Nenhum negócio vinculado a este cliente.</p>
+              <p v-else class="text-sm text-texto-secundario">
+                Nenhum negócio vinculado a este cliente.
+              </p>
             </CardContent>
           </Card>
 
@@ -350,7 +344,9 @@ async function excluir() {
                   </span>
                 </li>
               </ul>
-              <p v-else class="text-sm text-texto-secundario">Nenhum arquivo nos negócios deste cliente.</p>
+              <p v-else class="text-sm text-texto-secundario">
+                Nenhum arquivo nos negócios deste cliente.
+              </p>
             </CardContent>
           </Card>
 
@@ -370,7 +366,11 @@ async function excluir() {
                       <th class="py-2 pr-3 font-medium">Pedido</th>
                       <th class="py-2 pr-3 font-medium">Cliente</th>
                       <th class="py-2 pr-3 text-right font-medium">Venda</th>
-                      <th class="py-2 pr-3 text-center font-medium">RT</th>
+                      <th class="py-2 pr-3 text-center font-medium">
+                        <span class="inline-flex items-center justify-center gap-1">
+                          RT <AjudaTermo termo="rt" />
+                        </span>
+                      </th>
                       <th class="py-2 pr-3 text-right font-medium">Comissão</th>
                       <th class="py-2 font-medium">Status</th>
                     </tr>
@@ -386,7 +386,9 @@ async function excluir() {
                         {{ formatarMoeda(linha.valorComissao) }}
                       </td>
                       <td class="py-2">
-                        <Badge :variante="varianteStatus(linha.status)">{{ rotuloStatus(linha.status) }}</Badge>
+                        <Badge :variante="varianteStatus(linha.status)">{{
+                          rotuloStatus(linha.status)
+                        }}</Badge>
                       </td>
                     </tr>
                   </tbody>
@@ -466,41 +468,6 @@ async function excluir() {
             </CardContent>
           </Card>
 
-          <Card v-if="!ecolume">
-            <CardHeader>
-              <CardTitle class="flex items-center gap-2">
-                <HardHat class="size-4 text-dourado-hover" />
-                Projetos
-                <span class="text-xs font-normal text-texto-secundario">
-                  ({{ contato.totalObras ?? contato.obras?.length ?? 0 }})
-                </span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ul v-if="contato.obras?.length" class="divide-y divide-borda">
-                <li
-                  v-for="vinculo in contato.obras"
-                  :key="vinculo.id"
-                  class="py-3 first:pt-0 last:pb-0"
-                >
-                  <RouterLink
-                    :to="`/app/obras/${vinculo.obra.id}`"
-                    class="flex items-center justify-between gap-3 hover:text-dourado-hover"
-                  >
-                    <span>
-                      <span class="block text-sm font-medium text-texto">{{ vinculo.obra.nome }}</span>
-                      <span class="block text-xs text-texto-secundario">{{ vinculo.papel }}</span>
-                    </span>
-                    <BadgeStatus familia="statusObra" :valor="vinculo.obra.status" />
-                  </RouterLink>
-                </li>
-              </ul>
-              <p v-else class="text-sm text-texto-secundario">
-                Nenhum projeto vinculado a esta pessoa.
-              </p>
-            </CardContent>
-          </Card>
-
           <Card v-if="contato.observacoes">
             <CardHeader><CardTitle>Observações</CardTitle></CardHeader>
             <CardContent>
@@ -523,7 +490,7 @@ async function excluir() {
 
         <Card class="h-fit">
           <CardHeader>
-            <CardTitle>{{ ecolume ? 'Dados do cliente' : 'Dados da pessoa' }}</CardTitle>
+            <CardTitle>{{ 'Dados do cliente' }}</CardTitle>
           </CardHeader>
           <CardContent class="space-y-3 text-sm">
             <p class="flex items-center gap-2">
@@ -537,11 +504,11 @@ async function excluir() {
             <p v-if="contato.documento" class="text-texto-secundario">
               {{ contato.natureza === 'PJ' ? 'CNPJ' : 'CPF/CNPJ' }}: {{ contato.documento }}
             </p>
-            <p v-if="ecolume && contato.natureza === 'PJ'">
+            <p v-if="contato.natureza === 'PJ'">
               IE:
               {{ contato.ieIsento ? 'Isento' : contato.inscricaoEstadual || '—' }}
             </p>
-            <template v-if="ecolume && (contato.logradouro || contato.cidade)">
+            <template v-if="contato.logradouro || contato.cidade">
               <p class="pt-1 text-xs font-medium text-texto">Endereço do cliente</p>
               <p class="text-texto-secundario">
                 {{
@@ -561,16 +528,13 @@ async function excluir() {
             </template>
             <p v-if="contato.origem" class="flex items-center gap-2">
               <MessageSquare class="size-4 text-texto-secundario" />
-              {{ ecolume ? 'Chegou por' : 'Origem' }}: {{ contato.origem }}
+              {{ 'Chegou por' }}: {{ contato.origem }}
             </p>
             <p v-if="contato.responsavel" class="flex items-center gap-2">
               <Building2 class="size-4 text-texto-secundario" />
               Responsável: {{ contato.responsavel.nome }}
             </p>
-            <div
-              v-if="ecolume && contato.pessoasEmpresa?.length"
-              class="space-y-1 border-t border-borda pt-2"
-            >
+            <div v-if="contato.pessoasEmpresa?.length" class="space-y-1 border-t border-borda pt-2">
               <p class="text-xs font-medium text-texto">Contatos da empresa</p>
               <p
                 v-for="(pessoa, i) in contato.pessoasEmpresa"
@@ -581,21 +545,27 @@ async function excluir() {
                 <span v-if="pessoa.cargo"> — {{ pessoa.cargo }}</span>
               </p>
             </div>
-            <div
-              v-if="ecolume && contato.ehParceiro"
-              class="space-y-2 border-t border-borda pt-2"
-            >
+            <div v-if="contato.ehParceiro" class="space-y-2 border-t border-borda pt-2">
               <p class="text-xs font-medium text-texto">Parceria</p>
               <p v-if="contato.tipoParceiro" class="text-texto-secundario">
                 Tipo: {{ ROTULO_TIPO_PARCEIRO[contato.tipoParceiro] || contato.tipoParceiro }}
               </p>
-              <p v-if="podeVerComissoes && contato.rtPadrao != null" class="text-texto-secundario">
-                RT padrão: {{ Number(contato.rtPadrao) }}%
+              <p
+                v-if="podeVerComissoes && contato.rtPadrao != null"
+                class="inline-flex items-center gap-1 text-texto-secundario"
+              >
+                <AjudaTermo termo="rt">RT</AjudaTermo> padrão: {{ Number(contato.rtPadrao) }}%
               </p>
               <template v-if="podeVerPagamentos">
-                <p v-if="contato.chavePix" class="text-texto-secundario">Pix: {{ contato.chavePix }}</p>
-                <p v-if="contato.banco || contato.agencia || contato.conta" class="text-texto-secundario">
-                  Banco: {{ [contato.banco, contato.agencia, contato.conta].filter(Boolean).join(' · ') }}
+                <p v-if="contato.chavePix" class="text-texto-secundario">
+                  Pix: {{ contato.chavePix }}
+                </p>
+                <p
+                  v-if="contato.banco || contato.agencia || contato.conta"
+                  class="text-texto-secundario"
+                >
+                  Banco:
+                  {{ [contato.banco, contato.agencia, contato.conta].filter(Boolean).join(' · ') }}
                 </p>
                 <p v-if="contato.titularNome" class="text-texto-secundario">
                   Titular: {{ contato.titularNome }}
@@ -618,14 +588,10 @@ async function excluir() {
     </template>
 
     <ContatoFormulario v-model="formAberto" :contato="contato" @salvo="refetch()" />
-    <OportunidadeFormulario
-      v-if="contato"
-      v-model="negocioAberto"
-      :contato-id="contato.id"
-    />
+    <OportunidadeFormulario v-if="contato" v-model="negocioAberto" :contato-id="contato.id" />
     <ModalConfirmacao
       v-model="confirmarExclusao"
-      :titulo="ecolume ? 'Excluir cliente?' : 'Excluir pessoa?'"
+      :titulo="'Excluir cliente?'"
       descricao="Esta ação não poderá ser desfeita."
       texto-confirmar="Excluir"
       perigo

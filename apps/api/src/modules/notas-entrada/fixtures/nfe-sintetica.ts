@@ -1,4 +1,4 @@
-/** Fixtures XML sintéticas para ECOL-07 (não são notas reais). */
+/** Fixtures XML sintéticas para (não são notas reais). */
 
 export const CNPJ_EMIT_A = '11222333000181';
 export const CNPJ_EMIT_B = '34028316000103';
@@ -30,9 +30,7 @@ export function montarNfeXml(opcoes: {
     .map((item) => {
       const vProd = item.vProd ?? item.qCom * item.vUnCom;
       const ipi =
-        item.pIPI != null
-          ? `<IPI><IPITrib><pIPI>${item.pIPI}</pIPI></IPITrib></IPI>`
-          : '';
+        item.pIPI != null ? `<IPI><IPITrib><pIPI>${item.pIPI}</pIPI></IPITrib></IPI>` : '';
       return `<det nItem="${item.nItem}"><prod>
         <cProd>${item.cProd}</cProd>
         <xProd>${item.xProd}</xProd>

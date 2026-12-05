@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue';
+import { reactive, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
-import { ModeloPagamentoPedido, PersonalizacaoComercial } from '@arcco/contratos';
+import { ModeloPagamentoPedido } from '@arcco/contratos';
 import { Save } from 'lucide-vue-next';
 import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import NavConfiguracoes from './NavConfiguracoes.vue';
@@ -16,22 +16,20 @@ import Skeleton from '@/components/compartilhados/Skeleton.vue';
 import { servicoEmpresa } from '@/services';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import { useNotificacao } from '@/composables/useNotificacao';
-
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
+import { ROTULO_MODELO_PAGAMENTO } from '@/composables/rotulos';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
 const salvando = ref(false);
-
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-
+const erros = criarErrosFormulario();
 const { data, isLoading, refetch, isError, error } = useQuery({
   queryKey: ['parametros-comerciais'],
   queryFn: () => servicoEmpresa.parametrosComerciais(),
-  enabled: ecolume,
+  enabled: true,
   retry: false,
 });
-
 const form = reactive({
   diasOrcamentoSemMovimentacao: 7,
   diasChecklistPendente: 7,
@@ -46,12 +44,14 @@ const form = reactive({
   cstPadrao: '',
   tratamentoSt: '',
   informacoesComplementaresNfe: '',
-  motivosPerda: [] as Array<{ codigo: string; rotulo: string; exigeDescricao: boolean }>,
+  motivosPerda: [] as Array<{
+    codigo: string;
+    rotulo: string;
+    exigeDescricao: boolean;
+  }>,
   modelosPagamentoHabilitados: [] as string[],
 });
-
 const modelosTodos = Object.values(ModeloPagamentoPedido);
-
 watch(
   data,
   (p) => {
@@ -59,8 +59,7 @@ watch(
     form.diasOrcamentoSemMovimentacao = p.diasOrcamentoSemMovimentacao;
     form.diasChecklistPendente = p.diasChecklistPendente;
     form.rtPadraoParceiro = p.rtPadraoParceiro;
-    form.margemPadraoGlobal =
-      p.margemPadraoGlobal != null ? String(p.margemPadraoGlobal) : '';
+    form.margemPadraoGlobal = p.margemPadraoGlobal != null ? String(p.margemPadraoGlobal) : '';
     form.validadeOrcamentoDias =
       p.validadeOrcamentoDias != null ? String(p.validadeOrcamentoDias) : '';
     form.descontoMaximoPercentual =
@@ -77,48 +76,53 @@ watch(
   },
   { immediate: true },
 );
-
 function toggleModelo(codigo: string) {
   const i = form.modelosPagamentoHabilitados.indexOf(codigo);
   if (i >= 0) form.modelosPagamentoHabilitados.splice(i, 1);
   else form.modelosPagamentoHabilitados.push(codigo);
 }
-
 function numOuNull(s: string): number | null {
   const t = s.trim();
   if (!t) return null;
   const n = Number(t.replace(',', '.'));
   return Number.isFinite(n) ? n : null;
 }
-
 async function salvar() {
+  limparErros(erros);
   if (!form.modelosPagamentoHabilitados.length) {
-    notificarErro(new Error('Selecione ao menos um modelo de pagamento.'));
-    return;
+    erros.modelosPagamento = 'Selecione ao menos um modelo de pagamento';
   }
   if (!form.motivosPerda.length) {
-    notificarErro(new Error('Mantenha ao menos um motivo de perda.'));
-    return;
+    erros.motivosPerda = 'Mantenha ao menos um motivo de perda';
   }
+  form.motivosPerda.forEach((m, i) => {
+    if (!m.rotulo.trim()) erros[`motivo.${i}`] = 'Informe o nome do motivo';
+  });
+  if (temErros(erros)) return;
   salvando.value = true;
   try {
     await servicoEmpresa.atualizarParametrosComerciais({
       diasOrcamentoSemMovimentacao: form.diasOrcamentoSemMovimentacao,
       diasChecklistPendente: form.diasChecklistPendente,
-      rtPadraoParceiro: form.rtPadraoParceiro,
-      baseRtComissao: 'TOTAL_PEDIDO',
+      ...(auth.temModulo('parceiros')
+        ? { rtPadraoParceiro: form.rtPadraoParceiro, baseRtComissao: 'TOTAL_PEDIDO' as const }
+        : {}),
       margemPadraoGlobal: numOuNull(form.margemPadraoGlobal),
       validadeOrcamentoDias: numOuNull(form.validadeOrcamentoDias),
       descontoMaximoPercentual: numOuNull(form.descontoMaximoPercentual),
       modelosPagamentoHabilitados: form.modelosPagamentoHabilitados,
       motivosPerda: form.motivosPerda,
-      regimeTributario: form.regimeTributario.trim() || null,
-      naturezaOperacao: form.naturezaOperacao.trim() || null,
-      cfopPadrao: form.cfopPadrao.trim() || null,
-      csosnPadrao: form.csosnPadrao.trim() || null,
-      cstPadrao: form.cstPadrao.trim() || null,
-      tratamentoSt: form.tratamentoSt.trim() || null,
-      informacoesComplementaresNfe: form.informacoesComplementaresNfe.trim() || null,
+      ...(auth.temModulo('fiscal')
+        ? {
+            regimeTributario: form.regimeTributario.trim() || null,
+            naturezaOperacao: form.naturezaOperacao.trim() || null,
+            cfopPadrao: form.cfopPadrao.trim() || null,
+            csosnPadrao: form.csosnPadrao.trim() || null,
+            cstPadrao: form.cstPadrao.trim() || null,
+            tratamentoSt: form.tratamentoSt.trim() || null,
+            informacoesComplementaresNfe: form.informacoesComplementaresNfe.trim() || null,
+          }
+        : {}),
     });
     sucesso('Parâmetros comerciais atualizados.');
     await refetch();
@@ -134,166 +138,191 @@ async function salvar() {
   <div class="space-y-5">
     <CabecalhoPagina
       titulo="Parâmetros comerciais"
-      descricao="Prazos, RT, descontos, motivos de perda e estrutura fiscal (ECOLUME)."
+      descricao="Preferências da operação comercial."
     />
     <NavConfiguracoes />
 
-    <Card v-if="!ecolume" class="max-w-2xl">
-      <CardContent class="py-6 text-sm text-texto-secundario">
-        Parâmetros comerciais exclusivos da personalização ECOLUME.
+    <Card v-if="isLoading" class="max-w-3xl">
+      <CardContent class="space-y-3 py-6">
+        <Skeleton v-for="n in 5" :key="n" class="h-10 w-full" />
+      </CardContent> </Card
+    ><Card v-else-if="isError" class="max-w-3xl">
+      <CardContent class="py-6 text-sm text-erro">
+        {{ (error as Error)?.message || 'Não foi possível carregar os parâmetros.' }}
       </CardContent>
     </Card>
-
-    <template v-else>
-      <Card v-if="isLoading" class="max-w-3xl">
-        <CardContent class="space-y-3 py-6">
-          <Skeleton v-for="n in 5" :key="n" class="h-10 w-full" />
-        </CardContent>
-      </Card>
-      <Card v-else-if="isError" class="max-w-3xl">
-        <CardContent class="py-6 text-sm text-erro">
-          {{ (error as Error)?.message || 'Não foi possível carregar os parâmetros.' }}
-        </CardContent>
-      </Card>
-      <form v-else class="grid max-w-3xl gap-5" @submit.prevent="salvar">
-        <Card>
-          <CardHeader><CardTitle>Prazos e RT</CardTitle></CardHeader>
-          <CardContent class="grid gap-4 sm:grid-cols-2">
-            <div class="space-y-1.5">
-              <Label>Orçamento parado (dias)</Label>
-              <Input v-model.number="form.diasOrcamentoSemMovimentacao" type="number" min="1" max="90" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>Pendência de pedido (dias)</Label>
-              <Input v-model.number="form.diasChecklistPendente" type="number" min="1" max="90" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>RT padrão novos parceiros (%)</Label>
-              <Input v-model.number="form.rtPadraoParceiro" type="number" min="0" max="100" step="0.01" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>Base da comissão</Label>
-              <Input :model-value="'TOTAL_PEDIDO'" disabled />
-              <p class="text-xs text-texto-secundario">P1: líquido aguarda definição do contador.</p>
-            </div>
-            <div class="space-y-1.5">
-              <Label>Desconto máximo sobre sugerido (%)</Label>
-              <Input v-model="form.descontoMaximoPercentual" type="text" placeholder="vazio = bloqueado" />
-              <p class="text-xs text-texto-secundario">
-                Sem valor, quem não tem VER_CUSTOS não altera preço/desconto.
-              </p>
-            </div>
-            <div class="space-y-1.5">
-              <Label>Margem padrão global (P6)</Label>
-              <Input
-                v-model="form.margemPadraoGlobal"
-                type="text"
-                :placeholder="data?.sugestoesP6?.margemPadraoGlobal ? String(data.sugestoesP6.margemPadraoGlobal) : '1,6'"
-              />
-            </div>
-            <div class="space-y-1.5">
-              <Label>Validade orçamento (dias, P6)</Label>
-              <Input
-                v-model="form.validadeOrcamentoDias"
-                type="text"
-                :placeholder="data?.sugestoesP6?.validadeOrcamentoDias ? String(data.sugestoesP6.validadeOrcamentoDias) : '15'"
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Modelos de pagamento</CardTitle></CardHeader>
-          <CardContent class="flex flex-wrap gap-3">
-            <label
-              v-for="m in modelosTodos"
-              :key="m"
-              class="flex items-center gap-2 text-sm text-texto"
-            >
-              <input
-                type="checkbox"
-                :checked="form.modelosPagamentoHabilitados.includes(m)"
-                @change="toggleModelo(m)"
-              />
-              {{ m }}
-            </label>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader><CardTitle>Motivos de perda</CardTitle></CardHeader>
-          <CardContent class="space-y-3">
-            <div
-              v-for="(mot, idx) in form.motivosPerda"
-              :key="mot.codigo + idx"
-              class="grid gap-2 sm:grid-cols-[7rem_1fr_auto] sm:items-end"
-            >
-              <div class="space-y-1">
-                <Label>Código</Label>
-                <Input v-model="mot.codigo" />
-              </div>
-              <div class="space-y-1">
-                <Label>Rótulo</Label>
-                <Input v-model="mot.rotulo" />
-              </div>
-              <label class="flex items-center gap-2 pb-2 text-sm">
-                <input v-model="mot.exigeDescricao" type="checkbox" />
-                Exige texto
-              </label>
-            </div>
+    <form v-else class="grid max-w-3xl gap-5" @submit.prevent="salvar">
+      <Card>
+        <CardHeader><CardTitle>Prazos e condições comerciais</CardTitle></CardHeader>
+        <CardContent class="grid gap-4 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <Label>Orçamento parado (dias)</Label>
+            <Input
+              v-model.number="form.diasOrcamentoSemMovimentacao"
+              type="number"
+              min="1"
+              max="90"
+            />
+          </div>
+          <div class="space-y-1.5">
+            <Label>Pendência de pedido (dias)</Label>
+            <Input v-model.number="form.diasChecklistPendente" type="number" min="1" max="90" />
+          </div>
+          <div v-if="auth.temModulo('parceiros')" class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1">
+              RT padrão novos parceiros (%) <AjudaTermo termo="rt" />
+            </Label>
+            <Input
+              v-model.number="form.rtPadraoParceiro"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+            />
+          </div>
+          <div v-if="auth.temModulo('parceiros')" class="space-y-1.5">
+            <Label>Base da comissão</Label>
+            <p class="text-sm text-texto">Total do pedido</p>
+          </div>
+          <div class="space-y-1.5">
+            <Label>Desconto máximo sobre sugerido (%)</Label>
+            <Input
+              v-model="form.descontoMaximoPercentual"
+              type="text"
+              placeholder="vazio = bloqueado"
+            />
             <p class="text-xs text-texto-secundario">
-              Históricos de negócios já perdidos preservam o texto/código gravado.
+              Sem limite definido, apenas pessoas com acesso aos custos podem alterar preços e
+              descontos.
             </p>
-          </CardContent>
-        </Card>
+          </div>
+          <div class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1">
+              Multiplicador de preço padrão
+              <AjudaTermo termo="margem" />
+            </Label>
+            <Input
+              v-model="form.margemPadraoGlobal"
+              type="text"
+              :placeholder="
+                data?.sugestoesP6?.margemPadraoGlobal
+                  ? String(data.sugestoesP6.margemPadraoGlobal)
+                  : '1,6'
+              "
+            />
+          </div>
+          <div class="space-y-1.5">
+            <Label>Validade do orçamento (dias)</Label>
+            <Input
+              v-model="form.validadeOrcamentoDias"
+              type="text"
+              :placeholder="
+                data?.sugestoesP6?.validadeOrcamentoDias
+                  ? String(data.sugestoesP6.validadeOrcamentoDias)
+                  : '15'
+              "
+            />
+          </div>
+        </CardContent>
+      </Card>
 
-        <Card>
-          <CardHeader><CardTitle>Fiscal (estrutura P3)</CardTitle></CardHeader>
-          <CardContent class="grid gap-4 sm:grid-cols-2">
-            <p class="sm:col-span-2 text-xs text-texto-secundario">
-              {{ data?.certificado?.pendenciaP3 }}
-              Certificado/token:
-              {{ data?.certificado?.armazenamentoSegredo }}
-              Token Focus:
-              {{ data?.certificado?.tokenFocusConfigurado ? 'configurado no servidor' : 'ausente' }}.
-            </p>
-            <div class="space-y-1.5">
-              <Label>Regime tributário</Label>
-              <Input v-model="form.regimeTributario" placeholder="ex.: simples" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>Natureza da operação</Label>
-              <Input v-model="form.naturezaOperacao" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>CFOP</Label>
-              <Input v-model="form.cfopPadrao" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>CSOSN</Label>
-              <Input v-model="form.csosnPadrao" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>CST</Label>
-              <Input v-model="form.cstPadrao" />
-            </div>
-            <div class="space-y-1.5">
-              <Label>Tratamento ST</Label>
-              <Input v-model="form.tratamentoSt" />
-            </div>
-            <div class="space-y-1.5 sm:col-span-2">
-              <Label>Informações complementares NF-e</Label>
-              <Input v-model="form.informacoesComplementaresNfe" />
-            </div>
-          </CardContent>
-        </Card>
+      <Card>
+        <CardHeader><CardTitle>Modelos de pagamento</CardTitle></CardHeader>
+        <CardContent class="flex flex-wrap gap-3">
+          <label
+            v-for="m in modelosTodos"
+            :key="m"
+            class="flex items-center gap-2 text-sm text-texto"
+          >
+            <input
+              type="checkbox"
+              :checked="form.modelosPagamentoHabilitados.includes(m)"
+              @change="toggleModelo(m)"
+            />
+            {{ ROTULO_MODELO_PAGAMENTO[m] }}
+          </label>
+          <MensagemErro class="w-full" :mensagem="erros.modelosPagamento" />
+        </CardContent>
+      </Card>
 
-        <div>
-          <Button :carregando="salvando" type="submit">
-            <Save class="size-4" /> Salvar parâmetros
-          </Button>
-        </div>
-      </form>
-    </template>
+      <Card>
+        <CardHeader><CardTitle>Motivos de perda</CardTitle></CardHeader>
+        <CardContent class="space-y-3">
+          <div
+            v-for="(mot, idx) in form.motivosPerda"
+            :key="mot.codigo + idx"
+            class="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end"
+          >
+            <div class="space-y-1">
+              <Label obrigatorio>Motivo</Label>
+              <Input v-model="mot.rotulo" :invalido="!!erros[`motivo.${idx}`]" />
+              <MensagemErro :mensagem="erros[`motivo.${idx}`]" />
+            </div>
+            <label class="flex items-center gap-2 pb-2 text-sm">
+              <input v-model="mot.exigeDescricao" type="checkbox" />
+              Exige texto
+            </label>
+          </div>
+          <MensagemErro :mensagem="erros.motivosPerda" />
+          <p class="text-xs text-texto-secundario">
+            Negócios já perdidos preservam o motivo registrado na época.
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card v-if="auth.temModulo('fiscal')">
+        <CardHeader><CardTitle>Dados fiscais</CardTitle></CardHeader>
+        <CardContent class="grid gap-4 sm:grid-cols-2">
+          <p class="sm:col-span-2 text-xs text-texto-secundario">
+            Confirme os dados fiscais com o contador.
+            {{
+              data?.certificado?.tokenFocusConfigurado
+                ? 'Integração de emissão configurada no servidor.'
+                : 'Integração de emissão não configurada no servidor. Solicite a configuração ao administrador.'
+            }}
+          </p>
+          <div class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1">
+              Regime tributário <AjudaTermo termo="regime_tributario" />
+            </Label>
+            <Input v-model="form.regimeTributario" placeholder="ex.: simples" />
+          </div>
+          <div class="space-y-1.5">
+            <Label>Natureza da operação</Label>
+            <Input v-model="form.naturezaOperacao" />
+          </div>
+          <div class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1"> CFOP <AjudaTermo termo="cfop" /> </Label>
+            <Input v-model="form.cfopPadrao" />
+          </div>
+          <div class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1">
+              CSOSN <AjudaTermo termo="csosn" />
+            </Label>
+            <Input v-model="form.csosnPadrao" />
+          </div>
+          <div class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1"> CST <AjudaTermo termo="cst" /> </Label>
+            <Input v-model="form.cstPadrao" />
+          </div>
+          <div class="space-y-1.5">
+            <Label>Tratamento ST</Label>
+            <Input v-model="form.tratamentoSt" />
+          </div>
+          <div class="space-y-1.5 sm:col-span-2">
+            <Label class="inline-flex items-center gap-1">
+              Informações complementares <AjudaTermo termo="nfe">NF-e</AjudaTermo>
+            </Label>
+            <Input v-model="form.informacoesComplementaresNfe" />
+          </div>
+        </CardContent>
+      </Card>
+
+      <div>
+        <Button :carregando="salvando" type="submit">
+          <Save class="size-4" /> Salvar parâmetros
+        </Button>
+      </div>
+    </form>
   </div>
 </template>

@@ -8,12 +8,13 @@ import VChart from 'vue-echarts';
 import type { EChartsOption } from 'echarts';
 import type { PontoFunil } from '@/types';
 import { formatarMoeda } from '@/composables/formatadores';
-
 use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
-
-const props = defineProps<{ dados: PontoFunil[] }>();
-const emit = defineEmits<{ selecionar: [ponto: PontoFunil] }>();
-
+const props = defineProps<{
+  dados: PontoFunil[];
+}>();
+const emit = defineEmits<{
+  selecionar: [ponto: PontoFunil];
+}>();
 const cores: Record<string, string> = {
   GANHA: '#39785e',
   PERDIDA: '#a84945',
@@ -21,7 +22,6 @@ const cores: Record<string, string> = {
   PEDIDO: '#1d4ed8',
   NEGOCIO: '#0d4a51',
 };
-
 const opcao = computed<EChartsOption>(() => {
   const categorias = props.dados.map((p) => p.etapa);
   return {
@@ -33,13 +33,16 @@ const opcao = computed<EChartsOption>(() => {
       borderColor: '#0d4a51',
       textStyle: { color: '#f1ede4' },
       formatter: (params: unknown) => {
-        const arr = params as { dataIndex: number; name: string; value: number }[];
+        const arr = params as {
+          dataIndex: number;
+          name: string;
+          value: number;
+        }[];
         const item = arr[0];
         if (!item) return '';
         const ponto = props.dados[item.dataIndex];
         const tipo = ponto?.tipoCard === 'PEDIDO' ? 'pedido(s)' : 'negócio(s)';
-        const valor =
-          ponto?.valor != null ? `<br/>${formatarMoeda(ponto.valor)}` : '';
+        const valor = ponto?.valor != null ? `<br/>${formatarMoeda(ponto.valor)}` : '';
         return `<strong>${item.name}</strong><br/>${item.value} ${tipo}${valor}`;
       },
     },
@@ -63,10 +66,7 @@ const opcao = computed<EChartsOption>(() => {
       {
         type: 'bar',
         data: props.dados.map((p) => {
-          const tom =
-            cores[p.tipoCard ?? ''] ??
-            cores[p.tipo ?? 'ABERTA'] ??
-            '#0d4a51';
+          const tom = cores[p.tipoCard ?? ''] ?? cores[p.tipo ?? 'ABERTA'] ?? '#0d4a51';
           return {
             value: p.total,
             itemStyle: {
@@ -81,7 +81,6 @@ const opcao = computed<EChartsOption>(() => {
     ],
   };
 });
-
 function aoClique(params: { dataIndex?: number }) {
   if (params.dataIndex == null) return;
   const ponto = props.dados[params.dataIndex];
@@ -90,10 +89,5 @@ function aoClique(params: { dataIndex?: number }) {
 </script>
 
 <template>
-  <VChart
-    class="h-72 w-full"
-    :option="opcao"
-    autoresize
-    @click="aoClique"
-  />
+  <VChart class="h-72 w-full" :option="opcao" autoresize @click="aoClique" />
 </template>

@@ -19,6 +19,8 @@ import Switch from '@/components/ui/Switch.vue';
 import type { Categoria } from '@/types';
 import { servicoCategorias } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
@@ -37,14 +39,14 @@ const { data, isLoading, isError, error, refetch } = useQuery({
 const linhas = computed(() => data.value ?? []);
 
 const form = reactive({ nome: '', descricao: '', ativo: true });
-const erros = reactive<Record<string, string>>({});
+const erros = criarErrosFormulario();
 
 function abrirNovo() {
   editando.value = null;
   form.nome = '';
   form.descricao = '';
   form.ativo = true;
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   formAberto.value = true;
 }
 
@@ -53,16 +55,14 @@ function abrirEdicao(cat: Categoria) {
   form.nome = cat.nome;
   form.descricao = cat.descricao ?? '';
   form.ativo = cat.ativo;
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   formAberto.value = true;
 }
 
 async function salvar() {
-  Object.keys(erros).forEach((k) => delete erros[k]);
-  if (form.nome.trim().length < 2) {
-    erros.nome = 'Informe o nome';
-    return;
-  }
+  limparErros(erros);
+  if (form.nome.trim().length < 2) erros.nome = 'Informe o nome';
+  if (temErros(erros)) return;
   salvando.value = true;
   try {
     const payload = { nome: form.nome, descricao: form.descricao || undefined, ativo: form.ativo };
@@ -145,7 +145,7 @@ async function excluir() {
         <div class="space-y-1.5">
           <Label obrigatorio>Nome</Label>
           <Input v-model="form.nome" :invalido="!!erros.nome" />
-          <p v-if="erros.nome" class="text-xs text-erro">{{ erros.nome }}</p>
+          <MensagemErro :mensagem="erros.nome" />
         </div>
         <div class="space-y-1.5">
           <Label>Descrição</Label>

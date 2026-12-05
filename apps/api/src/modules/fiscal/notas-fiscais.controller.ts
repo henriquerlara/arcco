@@ -46,7 +46,10 @@ export class NotasFiscaisController {
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Param('oportunidadeId') oportunidadeId: string,
   ) {
-    return this.permissoes.filtrar(usuario, this.notas.listarPorOportunidade(empresaId, oportunidadeId));
+    return this.permissoes.filtrar(
+      usuario,
+      this.notas.listarPorOportunidade(empresaId, oportunidadeId),
+    );
   }
 
   @Get('notas-fiscais/:id')
@@ -65,10 +68,13 @@ export class NotasFiscaisController {
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Param('orcamentoId') orcamentoId: string,
   ) {
-    return this.permissoes.filtrar(usuario, this.notas.emitirDeOrcamento(empresaId, orcamentoId, usuario.id));
+    return this.permissoes.filtrar(
+      usuario,
+      this.notas.emitirDeOrcamento(empresaId, orcamentoId, usuario.id),
+    );
   }
 
-  /** ECOL-24 — preparação da NF-e a partir do pedido. */
+  /** preparação da NF-e a partir do pedido. */
   @Get('pedidos/:pedidoId/nfe/preparar')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR)
   prepararPedido(
@@ -95,13 +101,10 @@ export class NotasFiscaisController {
     return this.permissoes.filtrar(usuario, this.nfePedido.listarPorPedido(empresaId, pedidoId));
   }
 
-  /** ECOL-25 — abas Fiscal. */
+  /** abas Fiscal. */
   @Get('fiscal/notas-emitidas')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR)
-  listarEmitidas(
-    @EmpresaAtual() empresaId: string,
-    @UsuarioAtual() usuario: UsuarioAutenticado,
-  ) {
+  listarEmitidas(@EmpresaAtual() empresaId: string, @UsuarioAtual() usuario: UsuarioAutenticado) {
     return this.permissoes.filtrar(
       usuario,
       this.nfePedido.listarEmitidas(empresaId, {
@@ -114,10 +117,7 @@ export class NotasFiscaisController {
 
   @Get('fiscal/pendentes-emissao')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR)
-  listarPendentes(
-    @EmpresaAtual() empresaId: string,
-    @UsuarioAtual() usuario: UsuarioAutenticado,
-  ) {
+  listarPendentes(@EmpresaAtual() empresaId: string, @UsuarioAtual() usuario: UsuarioAutenticado) {
     return this.permissoes.filtrar(
       usuario,
       this.nfePedido.listarPendentesEmissao(empresaId, {
@@ -165,7 +165,7 @@ export class NotasFiscaisController {
     );
   }
 
-  /** ECOL-28b — carta de correção (CC-e). Permissão CARTA_CORRECAO checada no serviço. */
+  /** carta de correção (CC-e). Permissão CARTA_CORRECAO checada no serviço. */
   @Post('notas-fiscais/:id/carta-correcao')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR)
   cartaCorrecao(
@@ -184,7 +184,7 @@ export class NotasFiscaisController {
     );
   }
 
-  /** ECOL-28b — reenvio de DANFE/XML por e-mail (Focus). */
+  /** reenvio de DANFE/XML por e-mail (Focus). */
   @Post('notas-fiscais/:id/enviar-email')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR)
   enviarEmail(
@@ -203,7 +203,7 @@ export class NotasFiscaisController {
     );
   }
 
-  /** ECOL-28b — status de homologação/emissão (sem segredos). */
+  /** status de homologação/emissão (sem segredos). */
   @Get('fiscal/status-homologacao')
   @Perfis(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR)
   statusHomologacao(
@@ -227,10 +227,7 @@ export class NotasFiscaisController {
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Param('id') id: string,
   ) {
-    return this.permissoes.filtrar(
-      usuario,
-      this.notas.sincronizar(empresaId, id, usuario.id),
-    );
+    return this.permissoes.filtrar(usuario, this.notas.sincronizar(empresaId, id, usuario.id));
   }
 
   /** Callback Focus NFe (público). */

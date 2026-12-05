@@ -1,11 +1,15 @@
 import { PerfilUsuario } from './enums/index.js';
-import { lerPersonalizacaoComercial } from './navegacao-comercial.js';
-import { PersonalizacaoComercial } from './schemas/empresa.js';
+import {
+  MODULOS_EMPRESA,
+  normalizarModulosEmpresa,
+  permissoesDoTeto,
+  type ModulosEmpresa,
+} from './modulos-empresa.js';
 
 /**
- * Catálogo da seção 16.2 (ECOL-26a + ECOL-26b).
- * Negado por padrão quando a flag ECOLUME está ligada e a chave não foi concedida.
- * PROPRIETARIO (administrador) recebe o conjunto completo.
+ * Catálogo de permissões da equipe.
+ * Concessões explícitas limitam as ações; o teto de módulos se aplica a todos.
+ * PROPRIETARIO recebe todas as permissões dentro dos módulos liberados.
  */
 export const PermissaoComercial = {
   // Dados sensíveis (26a)
@@ -21,7 +25,7 @@ export const PermissaoComercial = {
   CARTA_CORRECAO: 'CARTA_CORRECAO',
   CANCELAR_PEDIDO: 'CANCELAR_PEDIDO',
   CONVERTER_PEDIDO: 'CONVERTER_PEDIDO',
-  // Abas (26b / §6.1)
+  // Abas
   ABA_VISAO_GERAL: 'ABA_VISAO_GERAL',
   ABA_NEGOCIOS: 'ABA_NEGOCIOS',
   ABA_AGENDA: 'ABA_AGENDA',
@@ -30,7 +34,7 @@ export const PermissaoComercial = {
   ABA_ESTOQUE: 'ABA_ESTOQUE',
   ABA_FISCAL: 'ABA_FISCAL',
   ABA_CONFIGURACOES: 'ABA_CONFIGURACOES',
-  // Preço dentro do limite ECOL-02 (sem VER_CUSTOS)
+  // Preço dentro do limite (sem VER_CUSTOS)
   ALTERAR_PRECO: 'ALTERAR_PRECO',
   // Escopo agenda (mutuamente preferenciais; default efetivo = PROPRIAS)
   ESCOPO_AGENDA_TODAS: 'ESCOPO_AGENDA_TODAS',
@@ -57,7 +61,7 @@ export const PERMISSOES_FINANCEIRAS = [
   PermissaoComercial.VER_COMISSOES,
 ] as const;
 
-/** Agrupamento para UI de atribuição (§16.2). */
+/** Agrupamento para a interface de atribuição. */
 export const GRUPOS_PERMISSAO_UI: ReadonlyArray<{
   id: string;
   rotulo: string;
@@ -150,7 +154,10 @@ export const ABA_POR_ITEM_NAV: Record<string, PermissaoComercial> = {
 export type EscopoAgendaEfetivo = 'TODAS' | 'PROPRIAS' | 'ENTREGAS';
 
 /** Nomes de campo que revelam o dado da chave. Preço de venda não entra aqui. */
-export const CAMPOS_POR_PERMISSAO: Record<(typeof PERMISSOES_FINANCEIRAS)[number], readonly string[]> = {
+export const CAMPOS_POR_PERMISSAO: Record<
+  (typeof PERMISSOES_FINANCEIRAS)[number],
+  readonly string[]
+> = {
   VER_CUSTOS: [
     'custo',
     'custoAquisicao',
@@ -193,7 +200,7 @@ export const CAMPOS_POR_PERMISSAO: Record<(typeof PERMISSOES_FINANCEIRAS)[number
     'valorVendido',
     'quantidadePedidos',
     'parceiros',
-    // ECOL-09b — ficha do cliente
+    // ficha do cliente
     'totalComprado',
     'ultimaCompraEm',
     'resumoCliente',
@@ -212,7 +219,6 @@ export const CAMPOS_POR_PERMISSAO: Record<(typeof PERMISSOES_FINANCEIRAS)[number
     'conta',
     'titularNome',
     'titularDocumento',
-    'modeloPagamento',
   ],
   VER_COMISSOES: [
     'comissao',
@@ -222,9 +228,10 @@ export const CAMPOS_POR_PERMISSAO: Record<(typeof PERMISSOES_FINANCEIRAS)[number
     'comissaoGerada',
     'rtPadrao',
     'rtNegocio',
+    'rtNegocio2',
     'rtPercentual',
     'baseCalculo',
-    // ECOL-10b — comissões do parceiro
+    // comissões do parceiro
     'comissaoAPagar',
     'vendasIndicadas',
     'extratoComissoes',
@@ -236,31 +243,28 @@ export const CAMPOS_POR_PERMISSAO: Record<(typeof PERMISSOES_FINANCEIRAS)[number
 const CHAVES_DE_ORDEM = new Set(['orderBy', 'ordenar', 'sort', 'ordem']);
 
 export type ContextoPermissao =
-  | { modo: 'legado' }
-  | { modo: 'ecolume'; chaves: ReadonlySet<string> };
+  { modo: 'legado' } | { modo: 'comercial'; chaves: ReadonlySet<string>; modulos?: ModulosEmpresa };
 
 export function permissaoConhecida(chave: string): chave is PermissaoComercial {
   return CATALOGO.has(chave);
 }
 
-/**
- * Flag desligada: a camada não restringe (modo legado).
- * Com a flag, só o proprietário (administrador) recebe o catálogo inteiro.
- * GESTOR e demais: apenas chaves gravadas. Lista vazia não libera nada.
- */
+/** Concessões vazias preservam acesso legado, sempre limitado ao teto da empresa. */
 export function resolverPermissoes(entrada: {
-  configuracoes: unknown;
+  modulos?: unknown;
   perfil: string;
   concedidas: readonly string[];
 }): ContextoPermissao {
-  if (lerPersonalizacaoComercial(entrada.configuracoes) !== PersonalizacaoComercial.ECOLUME) {
-    return { modo: 'legado' };
-  }
-  if (entrada.perfil === PerfilUsuario.PROPRIETARIO) {
-    return { modo: 'ecolume', chaves: new Set(PERMISSOES_COMERCIAIS) };
-  }
-  const chaves = entrada.concedidas.filter((chave) => CATALOGO.has(chave));
-  return { modo: 'ecolume', chaves: new Set(chaves) };
+  const teto = permissoesDoTeto(entrada.modulos);
+  const base =
+    entrada.perfil === PerfilUsuario.PROPRIETARIO || entrada.concedidas.length === 0
+      ? PERMISSOES_COMERCIAIS
+      : entrada.concedidas.filter(permissaoConhecida);
+  return {
+    modo: 'comercial',
+    chaves: new Set(base.filter((c) => teto.has(c))),
+    modulos: normalizarModulosEmpresa(entrada.modulos),
+  };
 }
 
 export function possuiPermissao(ctx: ContextoPermissao, chave: PermissaoComercial): boolean {
@@ -318,6 +322,14 @@ function permissaoDoCampo(campo: string): PermissaoComercial | null {
 }
 
 function campoBloqueado(ctx: ContextoPermissao, campo: string): boolean {
+  if (ctx.modo === 'comercial' && ctx.modulos) {
+    if (
+      !ctx.modulos.parceiros &&
+      ['parceiros', 'ehParceiro', 'tipoParceiro', 'observacoesParceria'].includes(campo)
+    )
+      return true;
+    if (!ctx.modulos.fiscal && ['notasFiscais', 'notas'].includes(campo)) return true;
+  }
   const chave = permissaoDoCampo(campo);
   if (!chave) return false;
   return !possuiPermissao(ctx, chave);
@@ -328,7 +340,8 @@ function limparFunil(itens: unknown[], ctx: ContextoPermissao): unknown[] {
     return itens.map((item) => publicarResposta(ctx, item));
   }
   return itens.map((item) => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return publicarResposta(ctx, item);
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      return publicarResposta(ctx, item);
     if (!('etapaId' in item)) return publicarResposta(ctx, item);
     const copia = { ...(item as Record<string, unknown>) };
     delete copia.valor;
@@ -349,6 +362,17 @@ export function publicarResposta<T>(ctx: ContextoPermissao, valor: T): T {
 
   const saida: Record<string, unknown> = {};
   for (const [campo, conteudo] of Object.entries(valor as Record<string, unknown>)) {
+    // O mapa de capacidades usa "parceiros" como booleano. Não é uma lista de
+    // dados de parceiros: omitir o false faria o cliente repor o default true.
+    if (
+      campo === 'modulos' &&
+      conteudo &&
+      typeof conteudo === 'object' &&
+      MODULOS_EMPRESA.every((m) => typeof (conteudo as Record<string, unknown>)[m] === 'boolean')
+    ) {
+      saida[campo] = conteudo;
+      continue;
+    }
     if (campoBloqueado(ctx, campo)) continue;
     if (campo === 'funil' && Array.isArray(conteudo)) {
       saida[campo] = limparFunil(conteudo, ctx);
@@ -370,7 +394,8 @@ function coletarCampos(valor: unknown, destino: string[], ctx: ContextoPermissao
     if (CHAVES_DE_ORDEM.has(campo)) {
       const candidatos = Array.isArray(conteudo) ? conteudo : [conteudo];
       for (const candidato of candidatos) {
-        if (typeof candidato === 'string' && campoBloqueado(ctx, candidato)) destino.push(candidato);
+        if (typeof candidato === 'string' && campoBloqueado(ctx, candidato))
+          destino.push(candidato);
       }
     }
     coletarCampos(conteudo, destino, ctx);

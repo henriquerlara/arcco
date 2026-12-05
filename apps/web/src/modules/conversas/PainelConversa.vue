@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { Bot, FileText, Send, UserCheck, CheckCircle2, Info, Check, CheckCheck } from 'lucide-vue-next';
+import {
+  Bot,
+  FileText,
+  Send,
+  UserCheck,
+  CheckCircle2,
+  Info,
+  Check,
+  CheckCheck,
+} from 'lucide-vue-next';
 import { DirecaoMensagem, ModoAtendimento } from '@arcco/contratos';
 import type { Conversa, Mensagem } from '@/types';
 import Button from '@/components/ui/Button.vue';
@@ -9,34 +18,26 @@ import BadgeStatus from '@/components/compartilhados/BadgeStatus.vue';
 import { formatarHora, formatarTelefone, iniciais } from '@/composables/formatadores';
 import { cn } from '@/composables/cn';
 import { servicoArquivos } from '@/services';
-
 const props = defineProps<{
   conversa: Conversa | null;
   mensagens: Mensagem[];
   carregando?: boolean;
   enviando?: boolean;
 }>();
-
 const emit = defineEmits<{
   (e: 'enviar', texto: string): void;
   (e: 'assumir'): void;
   (e: 'devolver-bot'): void;
   (e: 'finalizar'): void;
 }>();
-
 const texto = ref('');
 const areaMensagens = ref<HTMLElement | null>(null);
 const previewsImagem = ref<Record<string, string>>({});
 const abrindoArquivoId = ref<string | null>(null);
-
-const podeEnviar = computed(
-  () => props.conversa?.modo === ModoAtendimento.HUMANO,
-);
-
+const podeEnviar = computed(() => props.conversa?.modo === ModoAtendimento.HUMANO);
 const ehMeta = computed(
   () => String(props.conversa?.conexao?.provedor ?? '').toUpperCase() === 'META',
 );
-
 const ROTULO_INTENCAO: Record<string, string> = {
   VENDAS: 'Vendas',
   NOVO_ORCAMENTO: 'Novo orçamento',
@@ -51,12 +52,10 @@ const ROTULO_INTENCAO: Record<string, string> = {
   ACOMPANHAR_SOLICITACAO: 'Acompanhar',
   OUTRO: 'Outro',
 };
-
 function rotuloIntencao(valor?: string | null): string | null {
   if (!valor) return null;
   return ROTULO_INTENCAO[valor] ?? valor;
 }
-
 function rotuloStatus(status: string, enviada: boolean): string | null {
   if (!enviada) return null;
   if (status === 'ERRO') return 'Falha no envio';
@@ -66,17 +65,14 @@ function rotuloStatus(status: string, enviada: boolean): string | null {
   if (status === 'ENVIADA') return 'Enviada';
   return null;
 }
-
 async function rolarParaFim() {
   await nextTick();
   if (areaMensagens.value) {
     areaMensagens.value.scrollTop = areaMensagens.value.scrollHeight;
   }
 }
-
 watch(() => props.mensagens.length, rolarParaFim);
 watch(() => props.conversa?.id, rolarParaFim);
-
 watch(
   () => props.mensagens,
   async (mensagens) => {
@@ -85,14 +81,11 @@ watch(
       try {
         const blob = await servicoArquivos.blob(msg.arquivoId);
         previewsImagem.value[msg.arquivoId] = URL.createObjectURL(blob);
-      } catch {
-        /* preview opcional */
-      }
+      } catch {}
     }
   },
   { immediate: true },
 );
-
 async function abrirArquivo(msg: Mensagem) {
   if (!msg.arquivoId || abrindoArquivoId.value) return;
   abrindoArquivoId.value = msg.arquivoId;
@@ -102,14 +95,12 @@ async function abrirArquivo(msg: Mensagem) {
     abrindoArquivoId.value = null;
   }
 }
-
 function enviar() {
   const valor = texto.value.trim();
   if (!valor) return;
   emit('enviar', valor);
   texto.value = '';
 }
-
 function aoTeclar(evento: KeyboardEvent) {
   if (evento.key === 'Enter' && !evento.shiftKey) {
     evento.preventDefault();
@@ -121,7 +112,9 @@ function aoTeclar(evento: KeyboardEvent) {
 <template>
   <section class="flex h-full flex-col bg-superficie">
     <template v-if="conversa">
-      <header class="flex items-center justify-between gap-3 border-b border-borda bg-branco px-3 py-3 pl-12 md:px-5">
+      <header
+        class="flex items-center justify-between gap-3 border-b border-borda bg-branco px-3 py-3 pl-12 md:px-5"
+      >
         <div class="flex min-w-0 items-center gap-3">
           <span
             class="flex size-10 shrink-0 items-center justify-center rounded-full bg-carvao text-sm font-semibold text-dourado-claro"
@@ -130,12 +123,19 @@ function aoTeclar(evento: KeyboardEvent) {
           </span>
           <div>
             <p class="text-sm font-semibold text-texto">
-              {{ conversa.nomeExibicao ?? conversa.contato?.nome ?? formatarTelefone(conversa.telefone) }}
+              {{
+                conversa.nomeExibicao ??
+                conversa.contato?.nome ??
+                formatarTelefone(conversa.telefone)
+              }}
             </p>
             <div class="mt-0.5 flex flex-wrap items-center gap-1.5">
               <BadgeStatus familia="statusConversa" :valor="conversa.status" />
               <BadgeStatus familia="modoAtendimento" :valor="conversa.modo" />
-              <Badge v-if="rotuloIntencao(conversa.intencaoAtual ?? conversa.intencao)" variante="neutro">
+              <Badge
+                v-if="rotuloIntencao(conversa.intencaoAtual ?? conversa.intencao)"
+                variante="neutro"
+              >
                 {{ rotuloIntencao(conversa.intencaoAtual ?? conversa.intencao) }}
               </Badge>
               <Badge v-if="ehMeta" variante="info">WhatsApp Oficial</Badge>
@@ -150,14 +150,8 @@ function aoTeclar(evento: KeyboardEvent) {
             @click="emit('assumir')"
           >
             <UserCheck class="size-4" />
-            Assumir
-          </Button>
-          <Button
-            v-else
-            variante="secundario"
-            tamanho="sm"
-            @click="emit('devolver-bot')"
-          >
+            Assumir </Button
+          ><Button v-else variante="secundario" tamanho="sm" @click="emit('devolver-bot')">
             <Bot class="size-4" />
             <span class="hidden lg:inline">Devolver ao bot</span>
           </Button>
@@ -209,7 +203,9 @@ function aoTeclar(evento: KeyboardEvent) {
               "
             >
               <p
-                v-if="msg.direcao === DirecaoMensagem.ENVIADA && (msg.remetente === 'bot' || msg.deBot)"
+                v-if="
+                  msg.direcao === DirecaoMensagem.ENVIADA && (msg.remetente === 'bot' || msg.deBot)
+                "
                 class="mb-0.5 flex items-center gap-1 text-[11px] font-medium opacity-70"
               >
                 <Bot class="size-3" /> Bot
@@ -235,10 +231,7 @@ function aoTeclar(evento: KeyboardEvent) {
                 <FileText class="size-3.5 shrink-0" />
                 <span class="min-w-0 truncate">{{ msg.conteudo || 'Abrir arquivo' }}</span>
               </button>
-              <p
-                v-else-if="msg.conteudo"
-                class="whitespace-pre-wrap break-words"
-              >
+              <p v-else-if="msg.conteudo" class="whitespace-pre-wrap break-words">
                 {{ msg.conteudo }}
               </p>
               <p
@@ -261,8 +254,10 @@ function aoTeclar(evento: KeyboardEvent) {
                     )
                   "
                 >
-                  <CheckCheck v-if="msg.status === 'LIDA' || msg.status === 'ENTREGUE'" class="size-3" />
-                  <Check v-else-if="msg.status === 'ENVIADA'" class="size-3" />
+                  <CheckCheck
+                    v-if="msg.status === 'LIDA' || msg.status === 'ENTREGUE'"
+                    class="size-3"
+                  /><Check v-else-if="msg.status === 'ENVIADA'" class="size-3" />
                   {{ rotuloStatus(msg.status, true) }}
                 </span>
                 {{ formatarHora(msg.criadoEm) }}
@@ -277,8 +272,8 @@ function aoTeclar(evento: KeyboardEvent) {
           v-if="!podeEnviar"
           class="mb-2 rounded-md bg-marfim px-3 py-2 text-xs text-texto-secundario"
         >
-          Assuma a conversa para responder manualmente. Enquanto estiver com o bot, as
-          respostas são automáticas.
+          Assuma a conversa para responder manualmente. Enquanto estiver com o bot, as respostas são
+          automáticas.
         </div>
         <div class="flex items-end gap-2">
           <textarea
@@ -300,9 +295,13 @@ function aoTeclar(evento: KeyboardEvent) {
         </div>
       </footer>
     </template>
-
-    <div v-else class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-texto-secundario">
-      <div class="flex size-16 items-center justify-center rounded-full bg-marfim text-dourado-hover">
+    <div
+      v-else
+      class="flex flex-1 flex-col items-center justify-center gap-2 text-center text-texto-secundario"
+    >
+      <div
+        class="flex size-16 items-center justify-center rounded-full bg-marfim text-dourado-hover"
+      >
         <Send class="size-7" />
       </div>
       <p class="text-sm">Selecione uma conversa para começar</p>

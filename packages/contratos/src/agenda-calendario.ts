@@ -1,5 +1,5 @@
 /**
- * ECOL-22 — helpers de calendário (semana começa na segunda, datas locais).
+ * helpers de calendário (semana começa na segunda, datas locais).
  * Sem inventar horários: só interpreta `vencimento`, `diaInteiro` e `periodoDia`.
  */
 

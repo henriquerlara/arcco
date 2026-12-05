@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  PersonalizacaoComercial,
   TipoAuditoria,
   configuracoesEmpresaPadrao,
   parametrosFiscaisCompletos,
 } from '@arcco/contratos';
 import { EmpresasService } from './empresas.service';
 import type { PlatformPrismaService } from '../../database/platform-prisma.service';
-
 interface EmpresaFake {
   id: string;
   nome: string;
@@ -17,18 +15,26 @@ interface EmpresaFake {
   enderecoFiscal: unknown;
   configuracoes: Record<string, unknown>;
 }
-
 function prismaFake(empresas: EmpresaFake[]): PlatformPrismaService {
   return {
     empresa: {
-      findUnique: async ({ where }: { where: { id: string } }) =>
-        empresas.find((empresa) => empresa.id === where.id) ?? null,
+      findUnique: async ({
+        where,
+      }: {
+        where: {
+          id: string;
+        };
+      }) => empresas.find((empresa) => empresa.id === where.id) ?? null,
       update: async ({
         where,
         data,
       }: {
-        where: { id: string };
-        data: { configuracoes: Record<string, unknown> };
+        where: {
+          id: string;
+        };
+        data: {
+          configuracoes: Record<string, unknown>;
+        };
       }) => {
         const empresa = empresas.find((item) => item.id === where.id);
         if (!empresa) throw new Error('empresa ausente');
@@ -38,44 +44,50 @@ function prismaFake(empresas: EmpresaFake[]): PlatformPrismaService {
     },
   } as unknown as PlatformPrismaService;
 }
-
-describe('ECOL-02 EmpresasService parametros comerciais', () => {
-  const auditoriaChamadas: Array<{ tipo: string; anterior: unknown; posterior: unknown }> = [];
-
+describe('EmpresasService parametros comerciais', () => {
+  const auditoriaChamadas: Array<{
+    tipo: string;
+    anterior: unknown;
+    posterior: unknown;
+  }> = [];
   function servico(empresas: EmpresaFake[]) {
     auditoriaChamadas.length = 0;
     return new EmpresasService(
       prismaFake(empresas),
       {} as never,
       {
-        registrar: async (_tx: unknown, e: { tipo: string; anterior: unknown; posterior: unknown }) => {
+        registrar: async (
+          _tx: unknown,
+          e: {
+            tipo: string;
+            anterior: unknown;
+            posterior: unknown;
+          },
+        ) => {
           auditoriaChamadas.push(e);
         },
       } as never,
     );
   }
-
-  function empresaEcolume(overrides: Partial<EmpresaFake> = {}): EmpresaFake {
+  function empresaComercial(overrides: Partial<EmpresaFake> = {}): EmpresaFake {
     const base = configuracoesEmpresaPadrao();
     return {
-      id: 'emp-eco',
-      nome: 'Ecolume',
+      id: 'emp-principal',
+      nome: 'Comercial',
       nomeFantasia: null,
       cnpj: null,
       inscricaoEstadual: null,
       enderecoFiscal: null,
       configuracoes: {
         ...base,
-        personalizacaoComercial: PersonalizacaoComercial.ECOLUME,
       },
       ...overrides,
     };
   }
-
   it('defaults e atualização sem deploy (JSON)', async () => {
-    const empresas = [empresaEcolume()];
+    const empresas = [empresaComercial()];
     const s = servico(empresas);
-    const antes = await s.obterParametrosComerciais('emp-eco');
+    const antes = await s.obterParametrosComerciais('emp-principal');
     expect(antes.diasOrcamentoSemMovimentacao).toBe(7);
     expect(antes.rtPadraoParceiro).toBe(10);
     expect(antes.descontoMaximoPercentual).toBeNull();
@@ -86,23 +98,21 @@ describe('ECOL-02 EmpresasService parametros comerciais', () => {
     expect(antes.certificado).not.toHaveProperty('password');
     // documentação pode citar o nome da env var; valor secreto não vem na API
     expect(antes.certificado?.armazenamentoSegredo).toMatch(/ambiente do servidor/i);
-
     await s.atualizarParametrosComerciais(
-      'emp-eco',
+      'emp-principal',
       { diasOrcamentoSemMovimentacao: 4, rtPadraoParceiro: 15, descontoMaximoPercentual: 12 },
       { id: 'u1', perfil: 'GESTOR' },
     );
-    const depois = await s.obterParametrosComerciais('emp-eco');
+    const depois = await s.obterParametrosComerciais('emp-principal');
     expect(depois.diasOrcamentoSemMovimentacao).toBe(4);
     expect(depois.rtPadraoParceiro).toBe(15);
     expect(depois.descontoMaximoPercentual).toBe(12);
     expect(auditoriaChamadas[0]?.tipo).toBe(TipoAuditoria.ALTERACAO_PARAMETRO_COMERCIAL);
   });
-
-  it('isolamento: legado PADRAO não acessa', async () => {
+  it('todas as empresas acessam os parâmetros com isolamento', async () => {
     const base = configuracoesEmpresaPadrao();
     const empresas = [
-      empresaEcolume(),
+      empresaComercial(),
       {
         id: 'emp-pad',
         nome: 'Padrao',
@@ -114,26 +124,26 @@ describe('ECOL-02 EmpresasService parametros comerciais', () => {
       },
     ];
     const s = servico(empresas);
-    await expect(s.obterParametrosComerciais('emp-pad')).rejects.toThrow(/ECOLUME|Parametros/i);
-    // ecolume permanece intacta
-    const eco = await s.obterParametrosComerciais('emp-eco');
-    expect(eco.rtPadraoParceiro).toBe(10);
+    const outra = await s.obterParametrosComerciais('emp-pad');
+    expect(outra.empresa.id).toBe('emp-pad');
+    expect(outra.rtPadraoParceiro).toBe(10);
+    // comercial permanece intacta
+    const principal = await s.obterParametrosComerciais('emp-principal');
+    expect(principal.rtPadraoParceiro).toBe(10);
   });
-
   it('P3 incompleta: parametrosFiscaisCompletos false e sem segredo na resposta', async () => {
-    const empresas = [empresaEcolume()];
+    const empresas = [empresaComercial()];
     const s = servico(empresas);
-    const p = await s.obterParametrosComerciais('emp-eco');
+    const p = await s.obterParametrosComerciais('emp-principal');
     expect(parametrosFiscaisCompletos(p.fiscal)).toBe(false);
     expect(p).not.toHaveProperty('token');
     expect(p.certificado).not.toHaveProperty('senha');
   });
-
   it('motivos de perda editáveis preservam estrutura', async () => {
-    const empresas = [empresaEcolume()];
+    const empresas = [empresaComercial()];
     const s = servico(empresas);
     await s.atualizarParametrosComerciais(
-      'emp-eco',
+      'emp-principal',
       {
         motivosPerda: [
           { codigo: 'PRECO', rotulo: 'Preço alto', exigeDescricao: false },
@@ -142,7 +152,7 @@ describe('ECOL-02 EmpresasService parametros comerciais', () => {
       },
       { id: 'u1', perfil: 'GESTOR' },
     );
-    const p = await s.obterParametrosComerciais('emp-eco');
+    const p = await s.obterParametrosComerciais('emp-principal');
     expect(p.motivosPerda).toHaveLength(2);
     expect(p.motivosPerda[0]?.codigo).toBe('PRECO');
   });

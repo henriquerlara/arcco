@@ -27,9 +27,6 @@ export interface CampoTemplate {
   obrigatorio?: boolean;
   opcoes?: string[];
   ordem?: number;
-  usarNoChatbot?: boolean;
-  textoPergunta?: string;
-  mostrarNoResumo?: boolean;
 }
 
 export interface TemplateSegmento {
@@ -48,26 +45,14 @@ function funilPadrao(): EtapaTemplate[] {
       chaveSistema: ChaveEtapaSistema.NOVO_CONTATO,
     },
     {
-      nome: 'Orçamento',
+      nome: 'Orçamento em aberto',
       ordem: 2,
       tipo: TipoEtapaFunil.ABERTA,
-      chaveSistema: ChaveEtapaSistema.QUALIFICACAO,
-    },
-    {
-      nome: 'Negociação',
-      ordem: 3,
-      tipo: TipoEtapaFunil.ABERTA,
-      chaveSistema: ChaveEtapaSistema.NEGOCIACAO,
-    },
-    {
-      nome: 'Fechado',
-      ordem: 4,
-      tipo: TipoEtapaFunil.GANHA,
-      chaveSistema: ChaveEtapaSistema.FECHADO,
+      chaveSistema: ChaveEtapaSistema.ORCAMENTO_EM_ABERTO,
     },
     {
       nome: 'Perdido',
-      ordem: 5,
+      ordem: 3,
       tipo: TipoEtapaFunil.PERDIDA,
       chaveSistema: ChaveEtapaSistema.PERDIDO,
     },
@@ -81,9 +66,6 @@ const CAMPOS_BASE: CampoTemplate[] = [
     rotulo: 'Prazo desejado',
     tipo: TipoCampoPersonalizado.TEXTO,
     ordem: 1,
-    usarNoChatbot: true,
-    textoPergunta: 'Para quando voce precisa? (prazo desejado)',
-    mostrarNoResumo: true,
   },
 ];
 
@@ -104,8 +86,6 @@ const TEMPLATE_ILUMINACAO: TemplateSegmento = {
       rotulo: 'Ambientes',
       tipo: TipoCampoPersonalizado.TEXTO_LONGO,
       ordem: 2,
-      usarNoChatbot: true,
-      textoPergunta: 'Quais ambientes serao iluminados? (ex.: sala, cozinha, area externa)',
     },
     {
       entidade: EntidadeCampoPersonalizado.OPORTUNIDADE,
@@ -113,8 +93,6 @@ const TEMPLATE_ILUMINACAO: TemplateSegmento = {
       rotulo: 'Possui projeto luminotecnico?',
       tipo: TipoCampoPersonalizado.BOOLEANO,
       ordem: 3,
-      usarNoChatbot: true,
-      textoPergunta: 'Voce ja possui um projeto luminotecnico?',
     },
     {
       entidade: EntidadeCampoPersonalizado.OBRA,
@@ -144,8 +122,6 @@ const TEMPLATE_CONCRETO: TemplateSegmento = {
       tipo: TipoCampoPersonalizado.NUMERO,
       ordem: 2,
       obrigatorio: false,
-      usarNoChatbot: true,
-      textoPergunta: 'Qual o volume aproximado de concreto em m3?',
     },
     {
       entidade: EntidadeCampoPersonalizado.OPORTUNIDADE,
@@ -154,8 +130,6 @@ const TEMPLATE_CONCRETO: TemplateSegmento = {
       tipo: TipoCampoPersonalizado.SELECAO,
       opcoes: ['20', '25', '30', '35', '40'],
       ordem: 3,
-      usarNoChatbot: true,
-      textoPergunta: 'Qual o FCK necessario? (20, 25, 30, 35 ou 40 MPa)',
     },
     {
       entidade: EntidadeCampoPersonalizado.OPORTUNIDADE,
@@ -163,8 +137,6 @@ const TEMPLATE_CONCRETO: TemplateSegmento = {
       rotulo: 'Precisa de bomba?',
       tipo: TipoCampoPersonalizado.BOOLEANO,
       ordem: 4,
-      usarNoChatbot: true,
-      textoPergunta: 'Vai precisar de bombeamento?',
     },
     {
       entidade: EntidadeCampoPersonalizado.OBRA,

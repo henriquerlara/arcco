@@ -1,5 +1,5 @@
 /**
- * ECOL-24 — parâmetros fiscais e validação cadastral (sem inventar regra tributária).
+ * parâmetros fiscais e validação cadastral (sem inventar regra tributária).
  * P3: regime, CFOP, CSOSN/CST e ST só vêm de Empresa.configuracoes quando o contador definir.
  */
 

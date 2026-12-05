@@ -18,18 +18,17 @@ export class LocalStorageProvider implements StorageProvider {
     return path.join(this.base, chave);
   }
 
-  async salvar(arquivo: ArquivoParaSalvar): Promise<{ caminho: string; url?: string }> {
+  async salvar(arquivo: ArquivoParaSalvar): Promise<{ caminho: string }> {
     const abs = this.caminhoAbsoluto(arquivo.nomeArmazenamento);
     await this.garantirDiretorio(abs);
     await fs.writeFile(abs, arquivo.conteudo);
     return {
       caminho: arquivo.nomeArmazenamento,
-      url: `${this.env.API_PUBLIC_URL}/arquivos/${encodeURIComponent(arquivo.nomeArmazenamento)}/conteudo`,
     };
   }
 
-  async obterUrl(caminho: string): Promise<string> {
-    return `${this.env.API_PUBLIC_URL}/arquivos/${encodeURIComponent(caminho)}/conteudo`;
+  async obterUrl(_caminho: string, arquivoId: string): Promise<string> {
+    return `${this.env.API_PUBLIC_URL.replace(/\/$/, '')}/api/arquivos/${encodeURIComponent(arquivoId)}/conteudo`;
   }
 
   ler(caminho: string): Promise<Buffer> {

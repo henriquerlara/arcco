@@ -9,23 +9,56 @@ import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 let sdk: NodeSDK | null = null;
 
 /**
- * Inicializa a instrumentacao OpenTelemetry. Deve ser chamada ANTES de importar
- * qualquer coisa que gere spans (por isso e carregada no topo do main.ts).
+ * Headers OTLP no formato padrão:
+ * `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20xxxx,X-Scope-OrgID=1`
+ * (valores URL-encoded, separados por vírgula).
+ */
+function headersOtlp(): Record<string, string> | undefined {
+  const bruto = process.env.OTEL_EXPORTER_OTLP_HEADERS?.trim();
+  if (!bruto) return undefined;
+  const headers: Record<string, string> = {};
+  for (const parte of bruto.split(',')) {
+    const i = parte.indexOf('=');
+    if (i <= 0) continue;
+    const chave = parte.slice(0, i).trim();
+    const valor = decodeURIComponent(parte.slice(i + 1).trim());
+    if (chave) headers[chave] = valor;
+  }
+  return Object.keys(headers).length ? headers : undefined;
+}
+
+/** Aceita base `…/otlp` ou URL já com `/v1/traces|metrics`. */
+function urlOtlp(endpoint: string, caminho: 'traces' | 'metrics'): string {
+  const base = endpoint.replace(/\/$/, '');
+  if (base.endsWith(`/v1/${caminho}`)) return base;
+  if (base.endsWith('/v1')) return `${base}/${caminho}`;
+  return `${base}/v1/${caminho}`;
+}
+
+/**
+ * Inicializa OpenTelemetry. Chamar ANTES de importar o Nest.
+ * Destino padrão: Grafana Cloud (OTLP gateway) — nada é gravado no Postgres.
  */
 export function iniciarObservabilidade(): void {
-  const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
+  const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT?.trim();
   if (!endpoint) {
-    // Sem endpoint configurado: nao inicia exportadores para evitar ruido em dev.
     return;
   }
 
   const nomeServico = process.env.OTEL_SERVICE_NAME || 'arcco-api';
+  const headers = headersOtlp();
 
   sdk = new NodeSDK({
     resource: new Resource({ [ATTR_SERVICE_NAME]: nomeServico }),
-    traceExporter: new OTLPTraceExporter({ url: `${endpoint}/v1/traces` }),
+    traceExporter: new OTLPTraceExporter({
+      url: urlOtlp(endpoint, 'traces'),
+      headers,
+    }),
     metricReader: new PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter({ url: `${endpoint}/v1/metrics` }),
+      exporter: new OTLPMetricExporter({
+        url: urlOtlp(endpoint, 'metrics'),
+        headers,
+      }),
     }),
     instrumentations: [getNodeAutoInstrumentations()],
   });

@@ -39,12 +39,16 @@ export class AuthGuard implements CanActivate {
         ativo: true,
         versaoSessao: true,
         deveTrocarSenha: true,
+        empresa: { select: { ativa: true } },
       },
     });
 
     if (!usuario || !usuario.ativo) throw Erros.naoAutenticado();
     if (usuario.versaoSessao !== conteudo.versaoSessao) {
       throw Erros.naoAutenticado('Sessao encerrada. Entre novamente');
+    }
+    if (usuario.empresa.ativa === false) {
+      throw Erros.naoAutenticado('Esta empresa está suspensa. Fale com o suporte ARCCO.');
     }
 
     req.usuario = {

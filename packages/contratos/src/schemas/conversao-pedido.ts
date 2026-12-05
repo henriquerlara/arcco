@@ -9,8 +9,8 @@ const linhaPersonalizadaSchema = z.object({
 });
 
 /**
- * ECOL-17 — confirmação do assistente de conversão.
- * Soma das linhas ≠ total: avisa, não bloqueia (§11.4).
+ * confirmação do assistente de conversão.
+ * Soma das linhas ≠ total: avisa, não bloqueia.
  */
 export const converterOrcamentoPedidoSchema = z
   .object({
@@ -71,7 +71,7 @@ export const marcarChecklistSchema = z.object({
   concluido: z.boolean(),
 });
 
-/** ECOL-18 — cancelamento com motivo obrigatório (§11.5). */
+/** Cancelamento com motivo obrigatório. */
 export const cancelarPedidoSchema = z.object({
   motivo: z.string().trim().min(3).max(2000),
   /** Confirmação explícita do cliente (UI). */

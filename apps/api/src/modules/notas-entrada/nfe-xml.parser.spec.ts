@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LIMITE_XML_BYTES, parsearNfeXml, sanitizarXmlNfe } from './nfe-xml.parser';
 import { CHAVE_A, montarNfeXml } from './fixtures/nfe-sintetica';
 
-describe('parser NF-e ECOL-07', () => {
+describe('parser NF-e ', () => {
   it('parseia XML valido', () => {
     const xml = montarNfeXml({
       chave: CHAVE_A,
@@ -31,7 +31,13 @@ describe('parser NF-e ECOL-07', () => {
 
   it('recusa DOCTYPE/ENTITY e XML enorme', () => {
     expect(() =>
-      sanitizarXmlNfe(montarNfeXml({ chave: CHAVE_A, itens: [{ nItem: 1, cProd: 'A', xProd: 'A', qCom: 1, vUnCom: 1 }], comDoctype: true })),
+      sanitizarXmlNfe(
+        montarNfeXml({
+          chave: CHAVE_A,
+          itens: [{ nItem: 1, cProd: 'A', xProd: 'A', qCom: 1, vUnCom: 1 }],
+          comDoctype: true,
+        }),
+      ),
     ).toThrow();
     expect(() => sanitizarXmlNfe(Buffer.alloc(LIMITE_XML_BYTES + 1, 97))).toThrow();
   });

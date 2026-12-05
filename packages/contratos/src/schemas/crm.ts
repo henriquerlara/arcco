@@ -18,7 +18,7 @@ import { cpfValido, digitosCpf } from '../cpf.js';
 
 export const paginacaoQuerySchema = z.object({
   pagina: z.coerce.number().int().min(1).default(1),
-  /** Até 500 para intervalo de calendário (ECOL-22); listas curtas seguem default 20. */
+  /** Até 500 para intervalo de calendário (); listas curtas seguem default 20. */
   porPagina: z.coerce.number().int().min(1).max(500).default(20),
   busca: z.string().optional(),
 });
@@ -53,7 +53,7 @@ const contatoCamposBase = {
   observacoes: z.string().optional(),
   responsavelId: z.string().uuid().optional().nullable(),
   dadosPersonalizados: z.record(z.unknown()).optional().default({}),
-  /** ECOLUME — ignorados sem a flag. */
+  /** Identificação fiscal e endereço do contato. */
   natureza: z.nativeEnum(NaturezaPessoa).optional().nullable(),
   nomeFantasia: z.string().optional().nullable(),
   inscricaoEstadual: z.string().optional().nullable(),
@@ -67,7 +67,7 @@ const contatoCamposBase = {
   uf: z.string().max(2).optional().nullable(),
   telefonesExtras: z.array(telefoneExtraSchema).optional(),
   pessoasEmpresa: z.array(pessoaEmpresaSchema).optional(),
-  /** ECOL-10a — só com flag; dados bancários opcionais. */
+  /** Dados opcionais de parceria e pagamento. */
   ehParceiro: z.boolean().optional(),
   tipoParceiro: z.nativeEnum(TipoParceiro).optional().nullable(),
   rtPadrao: z.coerce.number().min(0).max(100).optional().nullable(),
@@ -113,7 +113,10 @@ function refinarParceiro(
       message: 'Informe o tipo de parceiro',
     });
   }
-  if (dados.rtPadrao != null && (Number.isNaN(dados.rtPadrao) || dados.rtPadrao < 0 || dados.rtPadrao > 100)) {
+  if (
+    dados.rtPadrao != null &&
+    (Number.isNaN(dados.rtPadrao) || dados.rtPadrao < 0 || dados.rtPadrao > 100)
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['rtPadrao'],
@@ -214,10 +217,13 @@ const oportunidadeCamposBase = {
   dataProximaAcao: z.coerce.date().optional().nullable(),
   codigoOrcamento: z.string().optional().nullable(),
   dadosPersonalizados: z.record(z.unknown()).optional().default({}),
-  /** ECOL-11 */
+  /** */
   origemNegocio: z.nativeEnum(OrigemNegocio).optional().nullable(),
   parceiroId: z.string().uuid().optional().nullable(),
   rtNegocio: z.coerce.number().min(0).max(100).optional().nullable(),
+  /** Segundo parceiro opcional (≠ parceiroId). */
+  parceiro2Id: z.string().uuid().optional().nullable(),
+  rtNegocio2: z.coerce.number().min(0).max(100).optional().nullable(),
   obraCep: z.string().optional().nullable(),
   obraLogradouro: z.string().optional().nullable(),
   obraNumero: z.string().optional().nullable(),
@@ -228,40 +234,80 @@ const oportunidadeCamposBase = {
   arquivoIds: z.array(z.string().uuid()).optional(),
 };
 
-export const criarOportunidadeSchema = z.object(oportunidadeCamposBase).superRefine((dados, ctx) => {
-  if (!dados.contatoId && !dados.clienteMinimo) {
+function refinarParceirosNegocio(
+  dados: {
+    origemNegocio?: OrigemNegocio | null;
+    parceiroId?: string | null;
+    parceiro2Id?: string | null;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (dados.parceiroId && dados.parceiro2Id && dados.parceiroId === dados.parceiro2Id) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['contatoId'],
-      message: 'Informe o cliente',
+      path: ['parceiro2Id'],
+      message: 'Os dois parceiros devem ser diferentes',
     });
   }
-});
+  if (dados.origemNegocio === OrigemNegocio.CLIENTE_DIRETO && dados.parceiro2Id) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['parceiro2Id'],
+      message: 'Origem direta nao aceita parceiro',
+    });
+  }
+}
+
+export const criarOportunidadeSchema = z
+  .object(oportunidadeCamposBase)
+  .superRefine((dados, ctx) => {
+    if (!dados.contatoId && !dados.clienteMinimo) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['contatoId'],
+        message: 'Informe o cliente',
+      });
+    }
+    refinarParceirosNegocio(dados, ctx);
+  });
 
 export const atualizarOportunidadeSchema = z
   .object(oportunidadeCamposBase)
   .partial()
   .extend({
     motivoPerda: z.string().optional().nullable(),
+  })
+  .superRefine((dados, ctx) => {
+    refinarParceirosNegocio(dados, ctx);
   });
 
 export const moverOportunidadeSchema = z.object({
   etapaId: z.string().uuid(),
   motivoPerda: z.string().optional(),
-  /** ECOL-19 — código da lista padrão; OUTRO exige motivoPerda descritivo. */
+  /** código da lista padrão; OUTRO exige motivoPerda descritivo. */
   codigoMotivoPerda: z
     .enum(['PRECO', 'PRAZO', 'CONCORRENTE', 'DESISTIU_OBRA', 'SEM_RESPOSTA', 'OUTRO'])
     .optional(),
 });
 
-/** ECOL-19 — mover card de pedido entre colunas pós-venda. */
+/** mover card de pedido entre colunas pós-venda (inclui Finalizado via status). */
 export const moverPedidoKanbanSchema = z.object({
   faseKanban: z.enum([
     'PEDIDO_CONFIRMADO',
     'EM_SEPARACAO',
     'PRONTO_ENTREGA',
     'ENTREGUE',
+    'PEDIDO_FINALIZADO',
   ]),
+  /** Obrigatório ao voltar fase (incluindo sair de Finalizado). */
+  permitirRetrocesso: z.boolean().optional().default(false),
+  /** Ao finalizar, opcionalmente marca “cliente pagou” no mesmo passo. */
+  marcarPago: z.boolean().optional().default(false),
+  /**
+   * Confirma avanço mesmo pulando automação (ex.: entrega ainda não concluída).
+   * Sem isso, a API responde 409 AVISOS_KANBAN com a lista de avisos.
+   */
+  confirmarAvisos: z.boolean().optional().default(false),
 });
 
 export const buscarKanbanSchema = z.object({
@@ -282,7 +328,7 @@ export const itemOrcamentoInputSchema = z.object({
   quantidade: z.number().positive(),
   precoUnitario: z.number().nonnegative().optional(),
   desconto: z.number().nonnegative().default(0),
-  /** ECOL-13 — snapshot / linha. */
+  /** snapshot / linha. */
   codigoInterno: z.string().optional().nullable(),
   baseCusto: z.enum(['ULTIMO_PRECO', 'CUSTO_MEDIO', 'INFORMADO']).optional().nullable(),
   custoBase: z.number().nonnegative().optional().nullable(),
@@ -291,7 +337,7 @@ export const itemOrcamentoInputSchema = z.object({
   margem: z.number().positive().optional().nullable(),
   precoManual: z.boolean().optional(),
   /**
-   * ECOL-15 — se true e sem produtoId, cria Produto (saldo 0, último preço = custo)
+   * se true e sem produtoId, cria Produto (saldo 0, último preço = custo)
    * na mesma transação do orçamento. Sem movimento de estoque.
    */
   salvarNoCadastro: z.boolean().optional(),
@@ -336,6 +382,8 @@ export const atualizarProdutoSchema = z.object({
   precoVenda: z.number().nonnegative().optional(),
   nomeFiscal: z.string().optional().nullable(),
   descricaoComercial: z.string().optional().nullable(),
+  /** COMERCIAL — liga o produto a um fornecedor (ST% / lista de compra). */
+  fornecedorId: z.string().uuid().optional().nullable(),
   codigoFornecedor: z.string().optional().nullable(),
   ean: z.string().optional().nullable(),
   cest: z.string().optional().nullable(),
@@ -348,21 +396,21 @@ export const atualizarProdutoSchema = z.object({
 export const entradaEstoqueSchema = z.object({
   quantidade: z.number().positive(),
   observacao: z.string().optional(),
-  /** Custo unitário da entrada. Só a empresa com a flag aplica na média (ECOL-05). */
+  /** Custo unitário usado no cálculo de custo médio da entrada. */
   precoUnitarioCusto: z.number().nonnegative().optional(),
   /**
    * Custo de referência do saldo já existente quando a média ainda é nula e o saldo é positivo.
-   * Obrigatório nesse caso na empresa ECOLUME; não inventa o custo das unidades antigas.
+   * Obrigatório nesse caso na empresa COMERCIAL; não inventa o custo das unidades antigas.
    */
   custoReferenciaSaldo: z.number().nonnegative().optional(),
 });
 
-/** Ajuste: saldo final e/ou diferença. Com a flag, motivo tipado é obrigatório no serviço. */
+/** Ajuste: saldo final e/ou diferença. O motivo do ajuste é obrigatório no serviço. */
 export const ajusteEstoqueSchema = z
   .object({
     saldoContado: z.number().optional(),
     diferenca: z.number().optional(),
-    /** Saldo lido na tela. Obrigatório com saldoContado na empresa ECOLUME. */
+    /** Saldo lido na tela. Obrigatório com saldoContado na empresa COMERCIAL. */
     saldoAnteriorEsperado: z.number().optional(),
     motivo: z
       .enum([
@@ -395,7 +443,7 @@ export const criarOrcamentoSchema = z.object({
   descontoTipo: z.enum(['VALOR', 'PERCENTUAL']).default('VALOR'),
   descontoPercentual: z.number().nonnegative().max(100).optional().nullable(),
   validadeEm: z.coerce.date().optional().nullable(),
-  /** Vazio permitido (rascunho em branco / ECOL-12). */
+  /** Vazio permitido (rascunho em branco / ). */
   itens: z.array(itemOrcamentoInputSchema).default([]),
 });
 
@@ -472,17 +520,17 @@ export const atualizarAtividadeSchema = z.object({
   ...camposEntregaAtividade,
 });
 
-/** ECOL-20 — concluir entrega parcial ou final. */
+/** concluir entrega parcial ou final. */
 export const concluirEntregaSchema = z.object({
   final: z.boolean(),
 });
 
-/** ECOL-21 — concluir follow-up com resultado textual. */
+/** concluir follow-up com resultado textual. */
 export const concluirFollowUpSchema = z.object({
   resultado: z.string().trim().min(2).max(2000),
 });
 
-/** ECOL-24 — emitir NF-e a partir do pedido (parcial/total). */
+/** emitir NF-e a partir do pedido (parcial/total). */
 export const emitirNfPedidoItemSchema = z.object({
   itemPedidoId: z.string().uuid(),
   quantidade: z.number().positive(),
@@ -505,12 +553,12 @@ export const cancelarNfSchema = z.object({
   confirmar: z.literal(true),
 });
 
-/** ECOL-28b — CC-e Focus: texto 15–1000 caracteres. */
+/** CC-e Focus: texto 15–1000 caracteres. */
 export const cartaCorrecaoNfSchema = z.object({
   correcao: z.string().trim().min(15).max(1000),
 });
 
-/** ECOL-28b — envio DANFE/XML por e-mail via Focus (até 10 destinatários). */
+/** envio DANFE/XML por e-mail via Focus (até 10 destinatários). */
 export const enviarEmailNfSchema = z.object({
   emails: z.array(z.string().trim().toLowerCase().email()).min(1).max(10),
 });
@@ -528,10 +576,6 @@ export const criarCampoPersonalizadoSchema = z.object({
   opcoes: z.array(z.string()).optional().nullable(),
   ordem: z.number().int().default(0),
   ativo: z.boolean().default(true),
-  usarNoChatbot: z.boolean().default(false),
-  textoPergunta: z.string().optional().nullable(),
-  mostrarNoResumo: z.boolean().default(true),
-  permitirFiltro: z.boolean().default(false),
 });
 
 export const atualizarCampoPersonalizadoSchema = criarCampoPersonalizadoSchema.partial();

@@ -1,11 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { Plus, Pencil, Trash2, Bot } from 'lucide-vue-next';
-import {
-  EntidadeCampoPersonalizado,
-  TipoCampoPersonalizado,
-} from '@arcco/contratos';
+import { Plus, Pencil, Trash2 } from 'lucide-vue-next';
+import { EntidadeCampoPersonalizado, TipoCampoPersonalizado } from '@arcco/contratos';
 import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import NavConfiguracoes from './NavConfiguracoes.vue';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
@@ -25,32 +22,29 @@ import Tabs from '@/components/ui/Tabs.vue';
 import type { CampoPersonalizado } from '@/types';
 import { servicoCamposPersonalizados } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
-import {
-  ROTULO_TIPO_CAMPO,
-  ROTULO_ENTIDADE_CAMPO,
-  opcoesDe,
-} from '@/composables/rotulos';
-
+import { gerarChaveCampo } from '@/composables/campos-personalizados';
+import { ROTULO_TIPO_CAMPO, opcoesDe } from '@/composables/rotulos';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
-
 const entidade = ref<string>(EntidadeCampoPersonalizado.CONTATO);
-const abas = opcoesDe(ROTULO_ENTIDADE_CAMPO).map((o) => ({ valor: o.valor, rotulo: o.rotulo }));
+const abas = [
+  { valor: EntidadeCampoPersonalizado.CONTATO, rotulo: 'Clientes e parceiros' },
+  { valor: EntidadeCampoPersonalizado.OPORTUNIDADE, rotulo: 'Negócios' },
+];
 const opcoesTipo = opcoesDe(ROTULO_TIPO_CAMPO);
-
 const formAberto = ref(false);
 const salvando = ref(false);
 const editando = ref<CampoPersonalizado | null>(null);
 const confirmar = ref(false);
 const alvo = ref<CampoPersonalizado | null>(null);
 const excluindo = ref(false);
-
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['campos-personalizados', entidade.value]),
   queryFn: () => servicoCamposPersonalizados.listar(entidade.value),
 });
 const campos = computed(() => data.value ?? []);
-
 const form = reactive({
   chave: '',
   rotulo: '',
@@ -58,17 +52,13 @@ const form = reactive({
   tipo: TipoCampoPersonalizado.TEXTO as string,
   obrigatorio: false,
   opcoesTexto: '',
-  usarNoChatbot: false,
-  textoPergunta: '',
 });
-const erros = reactive<Record<string, string>>({});
-
+const erros = criarErrosFormulario();
 const usaOpcoes = computed(
   () =>
     form.tipo === TipoCampoPersonalizado.SELECAO ||
     form.tipo === TipoCampoPersonalizado.MULTISSELECAO,
 );
-
 function abrirNovo() {
   editando.value = null;
   Object.assign(form, {
@@ -78,13 +68,10 @@ function abrirNovo() {
     tipo: TipoCampoPersonalizado.TEXTO,
     obrigatorio: false,
     opcoesTexto: '',
-    usarNoChatbot: false,
-    textoPergunta: '',
   });
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   formAberto.value = true;
 }
-
 function abrirEdicao(campo: CampoPersonalizado) {
   editando.value = campo;
   Object.assign(form, {
@@ -94,19 +81,17 @@ function abrirEdicao(campo: CampoPersonalizado) {
     tipo: campo.tipo,
     obrigatorio: campo.obrigatorio,
     opcoesTexto: (campo.opcoes ?? []).join(', '),
-    usarNoChatbot: campo.usarNoChatbot,
-    textoPergunta: campo.textoPergunta ?? '',
   });
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   formAberto.value = true;
 }
-
 async function salvar() {
-  Object.keys(erros).forEach((k) => delete erros[k]);
+  limparErros(erros);
   if (form.rotulo.trim().length < 2) erros.rotulo = 'Informe o rótulo';
-  if (!/^[a-z0-9_]{2,}$/.test(form.chave)) erros.chave = 'Use letras minúsculas, números e _';
-  if (Object.keys(erros).length) return;
-
+  if (usaOpcoes.value && !form.opcoesTexto.split(',').some((o) => o.trim())) {
+    erros.opcoes = 'Informe ao menos uma opção';
+  }
+  if (temErros(erros)) return;
   salvando.value = true;
   try {
     const opcoes = usaOpcoes.value
@@ -117,14 +102,17 @@ async function salvar() {
       : null;
     const payload = {
       entidade: entidade.value as EntidadeCampoPersonalizado,
-      chave: form.chave,
+      chave:
+        editando.value?.chave ??
+        gerarChaveCampo(
+          form.rotulo,
+          campos.value.map((c) => c.chave),
+        ),
       rotulo: form.rotulo,
       descricao: form.descricao || undefined,
       tipo: form.tipo as TipoCampoPersonalizado,
       obrigatorio: form.obrigatorio,
       opcoes,
-      usarNoChatbot: form.usarNoChatbot,
-      textoPergunta: form.textoPergunta || null,
     };
     if (editando.value) await servicoCamposPersonalizados.atualizar(editando.value.id, payload);
     else await servicoCamposPersonalizados.criar(payload);
@@ -137,7 +125,6 @@ async function salvar() {
     salvando.value = false;
   }
 }
-
 function pedirExclusao(campo: CampoPersonalizado) {
   alvo.value = campo;
   confirmar.value = true;
@@ -160,7 +147,10 @@ async function excluir() {
 
 <template>
   <div class="space-y-5">
-    <CabecalhoPagina titulo="Campos" descricao="Informações extras em pessoas, projetos e negócios.">
+    <CabecalhoPagina
+      titulo="Campos"
+      descricao="Informações extras em clientes, parceiros e negócios."
+    >
       <template #acoes>
         <Button @click="abrirNovo"><Plus class="size-4" /> Novo campo</Button>
       </template>
@@ -176,9 +166,11 @@ async function excluir() {
         <EstadoVazio
           v-else-if="campos.length === 0"
           titulo="Nenhum campo personalizado"
-          :descricao="`Crie campos extras para ${aba.rotulo.toLowerCase()}s conforme sua operação.`"
+          :descricao="`Crie campos extras para ${aba.rotulo.toLowerCase()} conforme sua operação.`"
         >
-          <template #acao><Button @click="abrirNovo"><Plus class="size-4" /> Novo campo</Button></template>
+          <template #acao
+            ><Button @click="abrirNovo"><Plus class="size-4" /> Novo campo</Button></template
+          >
         </EstadoVazio>
         <div v-else class="space-y-2">
           <Card v-for="campo in campos" :key="campo.id" class="flex items-center gap-3 p-4">
@@ -187,15 +179,22 @@ async function excluir() {
                 <p class="font-medium text-texto">{{ campo.rotulo }}</p>
                 <Badge variante="neutro">{{ ROTULO_TIPO_CAMPO[campo.tipo] }}</Badge>
                 <Badge v-if="campo.obrigatorio" variante="alerta">Obrigatório</Badge>
-                <Badge v-if="campo.usarNoChatbot" variante="info">
-                  <Bot class="size-3" /> Chatbot
-                </Badge>
               </div>
-              <p class="mt-0.5 font-mono text-xs text-texto-secundario">{{ campo.chave }}</p>
             </div>
             <div class="flex gap-1">
-              <Button variante="fantasma" tamanho="icone-sm" @click="abrirEdicao(campo)"><Pencil class="size-4" /></Button>
-              <Button variante="fantasma" tamanho="icone-sm" @click="pedirExclusao(campo)">
+              <Button
+                variante="fantasma"
+                tamanho="icone-sm"
+                :aria-label="`Editar ${campo.rotulo}`"
+                @click="abrirEdicao(campo)"
+                ><Pencil class="size-4"
+              /></Button>
+              <Button
+                variante="fantasma"
+                tamanho="icone-sm"
+                :aria-label="`Excluir ${campo.rotulo}`"
+                @click="pedirExclusao(campo)"
+              >
                 <Trash2 class="size-4 text-erro" />
               </Button>
             </div>
@@ -210,12 +209,7 @@ async function excluir() {
           <div class="space-y-1.5">
             <Label obrigatorio>Rótulo</Label>
             <Input v-model="form.rotulo" :invalido="!!erros.rotulo" />
-            <p v-if="erros.rotulo" class="text-xs text-erro">{{ erros.rotulo }}</p>
-          </div>
-          <div class="space-y-1.5">
-            <Label obrigatorio>Chave (interna)</Label>
-            <Input v-model="form.chave" placeholder="ex.: metragem_m2" :invalido="!!erros.chave" />
-            <p v-if="erros.chave" class="text-xs text-erro">{{ erros.chave }}</p>
+            <MensagemErro :mensagem="erros.rotulo" />
           </div>
           <div class="space-y-1.5">
             <Label>Tipo</Label>
@@ -225,23 +219,17 @@ async function excluir() {
             <Switch v-model="form.obrigatorio" /> <Label>Obrigatório</Label>
           </div>
           <div v-if="usaOpcoes" class="space-y-1.5 sm:col-span-2">
-            <Label>Opções (separadas por vírgula)</Label>
-            <Input v-model="form.opcoesTexto" placeholder="Opção 1, Opção 2, Opção 3" />
+            <Label obrigatorio>Opções (separadas por vírgula)</Label>
+            <Input
+              v-model="form.opcoesTexto"
+              :invalido="!!erros.opcoes"
+              placeholder="Opção 1, Opção 2, Opção 3"
+            />
+            <MensagemErro :mensagem="erros.opcoes" />
           </div>
           <div class="space-y-1.5 sm:col-span-2">
             <Label>Descrição / ajuda</Label>
             <Textarea v-model="form.descricao" :rows="2" />
-          </div>
-        </div>
-
-        <div class="rounded-md border border-borda bg-marfim/40 p-3">
-          <div class="flex items-center gap-2">
-            <Switch v-model="form.usarNoChatbot" />
-            <Label class="flex items-center gap-1.5"><Bot class="size-4" /> Coletar via chatbot</Label>
-          </div>
-          <div v-if="form.usarNoChatbot" class="mt-3 space-y-1.5">
-            <Label>Pergunta do chatbot</Label>
-            <Input v-model="form.textoPergunta" placeholder="Como o assistente deve perguntar isso?" />
           </div>
         </div>
       </form>

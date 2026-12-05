@@ -1,8 +1,13 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
-import { PersonalizacaoComercial, rotaOcultaNaPersonalizacao } from '@arcco/contratos';
+import { rotaComercialIndisponivel, moduloDaRota, ABA_POR_ITEM_NAV } from '@arcco/contratos';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
-
 const rotas: RouteRecordRaw[] = [
+  {
+    path: '/plataforma',
+    name: 'plataforma',
+    component: () => import('@/modules/plataforma/PlataformaView.vue'),
+    meta: { plataforma: true },
+  },
   {
     path: '/',
     redirect: '/app/dashboard',
@@ -46,7 +51,7 @@ const rotas: RouteRecordRaw[] = [
         path: 'conversas',
         name: 'conversas',
         component: () => import('@/modules/conversas/ConversasView.vue'),
-        meta: { titulo: 'Conversas', semPadding: true },
+        meta: { titulo: 'Conversas' },
       },
       {
         path: 'pipeline',
@@ -115,6 +120,12 @@ const rotas: RouteRecordRaw[] = [
         meta: { titulo: 'Produtos' },
       },
       {
+        path: 'produtos/:id',
+        name: 'produto-detalhe',
+        component: () => import('@/modules/produtos/ProdutoDetalheView.vue'),
+        meta: { titulo: 'Produto' },
+      },
+      {
         path: 'estoque',
         name: 'estoque',
         component: () => import('@/modules/estoque/EstoqueView.vue'),
@@ -123,8 +134,11 @@ const rotas: RouteRecordRaw[] = [
       {
         path: 'estoque/:id',
         name: 'estoque-detalhe',
-        component: () => import('@/modules/estoque/EstoqueDetalheView.vue'),
-        meta: { titulo: 'Extrato de estoque' },
+        redirect: (to) => ({
+          name: 'produto-detalhe',
+          params: { id: to.params.id },
+          query: { de: 'estoque' },
+        }),
       },
       {
         path: 'fornecedores',
@@ -184,8 +198,7 @@ const rotas: RouteRecordRaw[] = [
       {
         path: 'configuracoes/categorias',
         name: 'config-categorias',
-        component: () => import('@/modules/configuracoes/ConfigCategoriasView.vue'),
-        meta: { titulo: 'Configurações · Categorias' },
+        redirect: { name: 'config-empresa' },
       },
       {
         path: 'configuracoes/funil',
@@ -220,68 +233,12 @@ const rotas: RouteRecordRaw[] = [
     ],
   },
   {
-    path: '/saude/entrar',
-    name: 'saude-entrar',
-    component: () => import('@/modules/saude/EntrarSaudeView.vue'),
-    meta: { publico: true, ramo: 'SAUDE' },
-  },
-  {
-    path: '/saude',
-    component: () => import('@/modules/saude/CascaSaude.vue'),
-    meta: { requerAuth: true, ramo: 'SAUDE' },
-    children: [
-      {
-        path: '',
-        name: 'saude-inicio',
-        component: () => import('@/modules/saude/InicioSaudeView.vue'),
-        meta: { titulo: 'Início', ramo: 'SAUDE', requerAuth: true },
-      },
-      {
-        path: 'agenda',
-        name: 'saude-agenda',
-        component: () => import('@/modules/saude/AgendaSaudeView.vue'),
-        meta: { titulo: 'Agenda', ramo: 'SAUDE', requerAuth: true },
-      },
-      {
-        path: 'consultas',
-        name: 'saude-consultas',
-        component: () => import('@/modules/saude/ConsultasSaudeView.vue'),
-        meta: { titulo: 'Consultas', ramo: 'SAUDE', requerAuth: true },
-      },
-      {
-        path: 'pacientes',
-        name: 'saude-pacientes',
-        component: () => import('@/modules/saude/PacientesSaudeView.vue'),
-        meta: { titulo: 'Pacientes', ramo: 'SAUDE', requerAuth: true },
-      },
-      {
-        path: 'profissionais',
-        name: 'saude-profissionais',
-        component: () => import('@/modules/saude/ProfissionaisSaudeView.vue'),
-        meta: { titulo: 'Profissionais', ramo: 'SAUDE', requerAuth: true },
-      },
-      {
-        path: 'medicamentos',
-        name: 'saude-medicamentos',
-        component: () => import('@/modules/saude/MedicamentosSaudeView.vue'),
-        meta: { titulo: 'Medicamentos', ramo: 'SAUDE', requerAuth: true },
-      },
-      {
-        path: 'clinica',
-        name: 'saude-clinica',
-        component: () => import('@/modules/saude/ClinicaSaudeView.vue'),
-        meta: { titulo: 'Clínica', ramo: 'SAUDE', requerAuth: true },
-      },
-    ],
-  },
-  {
     path: '/:pathMatch(.*)*',
     name: 'nao-encontrado',
     component: () => import('@/views/NaoEncontradoView.vue'),
     meta: { publico: true, layout: 'auth' },
   },
 ];
-
 export const router = createRouter({
   history: createWebHistory(),
   routes: rotas,
@@ -289,61 +246,50 @@ export const router = createRouter({
     return salvo ?? { top: 0 };
   },
 });
-
 router.beforeEach(async (para) => {
+  if (para.meta.plataforma) return true;
   const auth = useAutenticacaoStore();
-
   if (!auth.sessaoResolvida) {
     await auth.carregarSessao();
   }
-
   const requerAuth = para.matched.some((r) => r.meta.requerAuth);
   const publico = para.meta.publico === true;
-  const rotaSaude = para.matched.some((r) => r.meta.ramo === 'SAUDE');
-  const contaSaude = auth.empresa?.ramo === 'SAUDE';
-
   if (requerAuth && !auth.autenticado) {
     return {
-      name: rotaSaude ? 'saude-entrar' : 'entrar',
+      name: 'entrar',
       query: { redirecionar: para.fullPath },
     };
   }
-
   if (auth.autenticado) {
     if (auth.precisaTrocarSenha && para.name !== 'trocar-senha') {
       return { name: 'trocar-senha' };
     }
-
-    if (contaSaude && requerAuth && !rotaSaude && para.name !== 'trocar-senha') {
-      return { name: 'saude-inicio' };
-    }
-
-    if (!contaSaude && rotaSaude && requerAuth) {
+    const nomeRota = typeof para.name === 'string' ? para.name : '';
+    const modulo = moduloDaRota(nomeRota);
+    if (modulo && !auth.temModulo(modulo)) return { name: 'dashboard' };
+    const aba =
+      ABA_POR_ITEM_NAV[
+        nomeRota.startsWith('config-')
+          ? 'configuracoes'
+          : modulo === 'core'
+            ? nomeRota === 'dashboard'
+              ? 'dashboard'
+              : 'pipeline'
+            : (modulo ?? '')
+      ];
+    if (nomeRota !== 'dashboard' && modulo && aba && !auth.temPermissaoComercial(aba))
+      return { name: 'dashboard' };
+    if (rotaComercialIndisponivel(nomeRota)) {
       return { name: 'dashboard' };
     }
-
-    if (!contaSaude) {
-      const nomeRota = typeof para.name === 'string' ? para.name : '';
-      const personalizacao = auth.empresa?.personalizacaoComercial;
-      if (rotaOcultaNaPersonalizacao(nomeRota, personalizacao)) {
-        return { name: 'dashboard' };
-      }
-      if (personalizacao === PersonalizacaoComercial.ECOLUME && nomeRota === 'contatos') {
-        return { name: 'clientes', query: para.query };
-      }
-      if (personalizacao === PersonalizacaoComercial.ECOLUME && nomeRota === 'contato-detalhe') {
-        return { name: 'cliente-detalhe', params: para.params, query: para.query };
-      }
-      if (
-        personalizacao !== PersonalizacaoComercial.ECOLUME &&
-        (nomeRota === 'parceiros' || nomeRota === 'parceiro-detalhe')
-      ) {
-        return { name: 'dashboard' };
-      }
+    // Produto comercial único: aliases legados /contatos → clientes
+    if (nomeRota === 'contatos') {
+      return { name: 'clientes', query: para.query };
     }
-
+    if (nomeRota === 'contato-detalhe') {
+      return { name: 'cliente-detalhe', params: para.params, query: para.query };
+    }
     if (
-      !contaSaude &&
       !auth.precisaTrocarSenha &&
       !auth.onboardingConcluido &&
       requerAuth &&
@@ -351,13 +297,10 @@ router.beforeEach(async (para) => {
     ) {
       return { name: 'onboarding' };
     }
-
-    if (publico && (para.name === 'entrar' || para.name === 'cadastro' || para.name === 'saude-entrar')) {
-      return { name: contaSaude ? 'saude-inicio' : 'dashboard' };
+    if (publico && (para.name === 'entrar' || para.name === 'cadastro')) {
+      return { name: 'dashboard' };
     }
   }
-
   return true;
 });
-
 export default router;

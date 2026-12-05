@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { StatusPedido } from '../enums/index.js';
 
-/** Leitura — criação pública de pedido fica na ECOL-17 (conversão completa). */
+/** Leitura — criação pública de pedido fica na (conversão completa). */
 export const itemPedidoSchema = z.object({
   id: z.string().uuid(),
   produtoId: z.string().uuid().nullable(),
@@ -21,11 +21,7 @@ export const pedidoSchema = z.object({
   oportunidadeId: z.string().uuid(),
   orcamentoId: z.string().uuid(),
   numero: z.string(),
-  status: z.enum([
-    StatusPedido.CONFIRMADO,
-    StatusPedido.FINALIZADO,
-    StatusPedido.CANCELADO,
-  ]),
+  status: z.enum([StatusPedido.CONFIRMADO, StatusPedido.FINALIZADO, StatusPedido.CANCELADO]),
   observacoes: z.string().nullable().optional(),
   descontoValor: z.number(),
   descontoTipo: z.enum(['VALOR', 'PERCENTUAL']).optional(),

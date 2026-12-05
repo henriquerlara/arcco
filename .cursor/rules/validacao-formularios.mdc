@@ -1,0 +1,50 @@
+---
+description: Padrão obrigatório de validação visual em formulários Vue
+globs: apps/web/**/*.{vue,ts}
+alwaysApply: false
+---
+
+# Validação de formulários (padrão Arcco)
+
+Em **todo** formulário com campo obrigatório ou formato inválido, ao tentar salvar/enviar:
+
+1. **Label** com `obrigatorio` (asterisco `*`)
+2. Controle com `:invalido="!!erros.campo"` (`Input`, `Textarea`, `Select`, seletores)
+3. Mensagem abaixo do campo: `<MensagemErro :mensagem="erros.campo" />` (ou `text-xs text-erro`)
+4. No submit: preencher `erros`, **nunca** `return` silencioso
+
+## Infra
+
+```ts
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+
+const erros = criarErrosFormulario();
+
+function validar(): boolean {
+  limparErros(erros);
+  if (form.nome.trim().length < 2) erros.nome = 'Informe o nome';
+  return !temErros(erros);
+}
+
+async function salvar() {
+  if (!validar()) return;
+  // ...
+}
+```
+
+```vue
+<div class="space-y-1.5">
+  <Label obrigatorio>Nome</Label>
+  <Input v-model="form.nome" :invalido="!!erros.nome" />
+  <MensagemErro :mensagem="erros.nome" />
+</div>
+```
+
+## Proibido
+
+- Early `return` sem preencher `erros` / destacar o campo
+- Confiar só em toast ou `disabled` no botão para campo obrigatório
+- Inventar outro visual (outra cor, alerta no topo só para campo)
+
+Auth (vee-validate) já cobre Entrar/Cadastro/TrocarSenha — manter.

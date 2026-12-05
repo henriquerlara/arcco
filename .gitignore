@@ -24,3 +24,6 @@ apps/api/prisma/*.db-journal
 apps/web/dist
 apps/api/dist
 packages/contratos/dist
+
+# Backups locais antes de migrações; podem conter dados privados.
+.backups/

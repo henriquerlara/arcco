@@ -10,16 +10,13 @@ import {
   type itemOrcamentoInputSchema,
 } from '@arcco/contratos';
 import type { z } from 'zod';
-
-export type OpcoesMontagemEcolume = {
+export type OpcoesMontagemComercial = {
   descontoMaximoPercentual?: number | null;
   margemPadraoGlobal?: number | null;
-  /** ECOL-26b: alterar preço dentro do limite ECOL-02 sem VER_CUSTOS. */
+  /** alterar preço dentro do limite sem VER_CUSTOS. */
   podeAlterarPreco?: boolean;
 };
-
 export type ItemInput = z.infer<typeof itemOrcamentoInputSchema>;
-
 export type ItemMontado = {
   produtoId: string | null;
   nome: string;
@@ -38,18 +35,15 @@ export type ItemMontado = {
   precoManual: boolean;
   margemEfetiva: Prisma.Decimal | null;
 };
-
 function n(valor: Prisma.Decimal | number | string | null | undefined): number | null {
   if (valor == null) return null;
   const x = Number(valor);
   return Number.isFinite(x) ? x : null;
 }
-
 function dec(valor: number | null | undefined): Prisma.Decimal | null {
   if (valor == null || !Number.isFinite(valor)) return null;
   return new Prisma.Decimal(valor);
 }
-
 type ProdutoLinha = {
   id: string;
   nome: string;
@@ -61,17 +55,25 @@ type ProdutoLinha = {
   margem: number | null;
   custoMedio: Prisma.Decimal | number | null;
   ultimoPreco: Prisma.Decimal | number | null;
-  fornecedor: { aliquotaSt: Prisma.Decimal | number | null } | null;
+  fornecedor: {
+    aliquotaSt: Prisma.Decimal | number | null;
+  } | null;
 };
-
-/** Monta linha ECOLUME: preserva descrição e snapshots; não altera o produto. */
-export function montarItemEcolume(
+/** Monta linha COMERCIAL: preserva descrição e snapshots; não altera o produto. */
+export function montarItemComercial(
   item: ItemInput,
   produto: ProdutoLinha | null,
   ordem: number,
   podeVerCustos: boolean,
-  opcoes: OpcoesMontagemEcolume = {},
-): { item: ItemMontado; erro?: { codigo: string; mensagem: string }; precoSugerido?: number | null } {
+  opcoes: OpcoesMontagemComercial = {},
+): {
+  item: ItemMontado;
+  erro?: {
+    codigo: string;
+    mensagem: string;
+  };
+  precoSugerido?: number | null;
+} {
   const nome = item.nome;
   const unidade = item.unidade ?? produto?.unidade ?? 'un';
   const quantidade = item.quantidade;
@@ -79,7 +81,6 @@ export function montarItemEcolume(
   const descontoMax = opcoes.descontoMaximoPercentual ?? null;
   const margemPadrao = opcoes.margemPadraoGlobal ?? null;
   const podeAlterarPreco = opcoes.podeAlterarPreco === true;
-
   let baseCusto: BaseCustoItemOrcamento | null =
     (item.baseCusto as BaseCustoItemOrcamento | null | undefined) ?? null;
   let custoBase = item.custoBase ?? null;
@@ -88,15 +89,14 @@ export function montarItemEcolume(
   let margem = item.margem ?? null;
   let codigoInterno = item.codigoInterno ?? null;
   let precoManual = item.precoManual === true;
-
   if (produto) {
     codigoInterno = codigoInterno ?? produto.codigoInterno;
     if (ipiPercentual == null) ipiPercentual = produto.ipi ?? 0;
     if (stPercentual == null) {
-      stPercentual = produto.fornecedor?.aliquotaSt != null ? Number(produto.fornecedor.aliquotaSt) : 0;
+      stPercentual =
+        produto.fornecedor?.aliquotaSt != null ? Number(produto.fornecedor.aliquotaSt) : 0;
     }
     if (margem == null) margem = produto.margem ?? margemPadrao;
-
     if (baseCusto == null || custoBase == null) {
       const ultimo = n(produto.ultimoPreco);
       const medio = n(produto.custoMedio);
@@ -112,7 +112,6 @@ export function montarItemEcolume(
       }
     }
   }
-
   if (!podeVerCustos) {
     // Sem VER_CUSTOS: ignora overrides do cliente e usa snapshot do produto.
     if (produto) {
@@ -136,21 +135,26 @@ export function montarItemEcolume(
       margem = produto.margem ?? margemPadrao;
     }
     precoManual = false;
-  } else if (baseCusto === BaseCustoItemOrcamento.ULTIMO_PRECO && produto && item.custoBase == null) {
+  } else if (
+    baseCusto === BaseCustoItemOrcamento.ULTIMO_PRECO &&
+    produto &&
+    item.custoBase == null
+  ) {
     custoBase = n(produto.ultimoPreco);
-  } else if (baseCusto === BaseCustoItemOrcamento.CUSTO_MEDIO && produto && item.custoBase == null) {
+  } else if (
+    baseCusto === BaseCustoItemOrcamento.CUSTO_MEDIO &&
+    produto &&
+    item.custoBase == null
+  ) {
     custoBase = n(produto.custoMedio);
   }
-
   if (margem == null && margemPadrao != null) margem = margemPadrao;
-
   const calculado = calcularPrecoUnitarioLinha({
     custoBase,
     ipiPercentual,
     stPercentual,
     margem,
   });
-
   let precoUnitario: number;
   if (precoManual && item.precoUnitario != null && podeVerCustos) {
     precoUnitario = item.precoUnitario;
@@ -181,8 +185,7 @@ export function montarItemEcolume(
       },
     };
   }
-
-  // Sem VER_CUSTOS: ALTERAR_PRECO + desconto máximo ECOL-02.
+  // Sem VER_CUSTOS: ALTERAR_PRECO + desconto máximo .
   if (!podeVerCustos && item.precoUnitario != null && calculado != null) {
     const diverge = Math.abs(item.precoUnitario - calculado) > 0.009;
     if (diverge && !podeAlterarPreco) {
@@ -201,13 +204,15 @@ export function montarItemEcolume(
         descontoMaximoPercentual: descontoMax,
       });
       if (!check.ok) {
-        return { item: null as unknown as ItemMontado, erro: { codigo: check.codigo, mensagem: check.mensagem } };
+        return {
+          item: null as unknown as ItemMontado,
+          erro: { codigo: check.codigo, mensagem: check.mensagem },
+        };
       }
       precoUnitario = item.precoUnitario;
       precoManual = true;
     }
   }
-
   // Desconto em valor na linha: equivalente a reduzir preço efetivo.
   if (!podeVerCustos && desconto > 0 && calculado != null) {
     if (!podeAlterarPreco) {
@@ -242,7 +247,6 @@ export function montarItemEcolume(
       },
     };
   }
-
   const margemEfetivaNum = precoManual
     ? calcularMargemEfetiva({
         precoUnitario,
@@ -251,9 +255,7 @@ export function montarItemEcolume(
         stPercentual,
       })
     : margem;
-
   const totalLinha = calcularTotalLinha(quantidade, precoUnitario, desconto);
-
   return {
     item: {
       produtoId: item.produtoId ?? null,
@@ -276,53 +278,15 @@ export function montarItemEcolume(
     precoSugerido: calculado,
   };
 }
-
-export function montarItemLegado(
-  item: ItemInput,
-  produto: { nome: string; unidade: string; precoVenda: number } | null,
-  ordem: number,
-): ItemMontado {
-  let nome = item.nome;
-  let unidade = item.unidade ?? 'un';
-  let precoUnitario = item.precoUnitario ?? 0;
-  if (produto) {
-    nome = produto.nome;
-    unidade = produto.unidade;
-    if (item.precoUnitario === undefined || item.precoUnitario === null) {
-      precoUnitario = produto.precoVenda;
-    }
-  }
-  const desconto = item.desconto ?? 0;
-  const totalLinha = Math.max(0, item.quantidade * precoUnitario - desconto);
-  return {
-    produtoId: item.produtoId ?? null,
-    nome,
-    unidade,
-    quantidade: item.quantidade,
-    precoUnitario,
-    desconto,
-    totalLinha,
-    ordem,
-    codigoInterno: null,
-    baseCusto: null,
-    custoBase: null,
-    ipiPercentual: null,
-    stPercentual: null,
-    margem: null,
-    precoManual: false,
-    margemEfetiva: null,
-  };
-}
-
 export function totaisOrcamento(entrada: {
-  itens: Array<{ totalLinha: number }>;
+  itens: Array<{
+    totalLinha: number;
+  }>;
   descontoTipo?: TipoDescontoOrcamento | string | null;
   descontoValor?: number | null;
   descontoPercentual?: number | null;
 }) {
-  const subtotal = arred2(
-    entrada.itens.reduce((acc, i) => acc + i.totalLinha, 0),
-  );
+  const subtotal = arred2(entrada.itens.reduce((acc, i) => acc + i.totalLinha, 0));
   const tipo =
     entrada.descontoTipo === TipoDescontoOrcamento.PERCENTUAL
       ? TipoDescontoOrcamento.PERCENTUAL
@@ -342,20 +306,12 @@ export function totaisOrcamento(entrada: {
     total,
   };
 }
-
 function arred2(v: number): number {
   return Math.round((v + Number.EPSILON) * 100) / 100;
 }
-
 export function serializarItemOrcamento<T extends Record<string, unknown>>(item: T): T {
   const saida = { ...item } as Record<string, unknown>;
-  for (const chave of [
-    'custoBase',
-    'ipiPercentual',
-    'stPercentual',
-    'margem',
-    'margemEfetiva',
-  ]) {
+  for (const chave of ['custoBase', 'ipiPercentual', 'stPercentual', 'margem', 'margemEfetiva']) {
     if (saida[chave] != null && typeof saida[chave] === 'object') {
       saida[chave] = Number(saida[chave] as Prisma.Decimal);
     }

@@ -11,28 +11,27 @@ import Button from '@/components/ui/Button.vue';
 import SeletorUsuario from '@/components/formularios/SeletorUsuario.vue';
 import { servicoAtividades, type SugestaoEntrega } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
-
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import { useAutofillCep } from '@/composables/useCep';
 const props = defineProps<{
   modelValue: boolean;
   pedidoId: string | null;
 }>();
-
 const emit = defineEmits<{
   (e: 'update:modelValue', valor: boolean): void;
   (e: 'salvo'): void;
 }>();
-
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
+const erros = criarErrosFormulario();
 const salvando = ref(false);
 const carregando = ref(false);
 const sugestao = ref<SugestaoEntrega | null>(null);
-
 const aberto = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', v),
 });
-
 const form = reactive({
   titulo: '',
   vencimento: '',
@@ -50,17 +49,25 @@ const form = reactive({
   contatoLocalNome: '',
   contatoLocalTelefone: '',
 });
-
 const opcoesPeriodo = [
   { valor: '', rotulo: 'Horário informado' },
   { valor: 'MANHA', rotulo: 'Manhã' },
   { valor: 'TARDE', rotulo: 'Tarde' },
 ];
-
+const { buscando: buscandoCep, reiniciar: reiniciarCep } = useAutofillCep(
+  () => form.entregaCep,
+  (dados) => {
+    if (dados.logradouro) form.entregaLogradouro = dados.logradouro;
+    if (dados.bairro) form.entregaBairro = dados.bairro;
+    if (dados.cidade) form.entregaCidade = dados.cidade;
+    if (dados.uf) form.entregaUf = dados.uf;
+  },
+);
 watch(
   () => [props.modelValue, props.pedidoId] as const,
   async ([ab, pedidoId]) => {
     if (!ab || !pedidoId) return;
+    limparErros(erros);
     carregando.value = true;
     try {
       const s = await servicoAtividades.sugerirEntrega(pedidoId);
@@ -76,6 +83,7 @@ watch(
       form.entregaBairro = s.endereco.bairro ?? '';
       form.entregaCidade = s.endereco.cidade ?? '';
       form.entregaUf = s.endereco.uf ?? '';
+      reiniciarCep(form.entregaCep);
       const agora = new Date();
       agora.setMinutes(0, 0, 0);
       agora.setHours(agora.getHours() + 1);
@@ -91,10 +99,15 @@ watch(
     }
   },
 );
-
+function validar(): boolean {
+  limparErros(erros);
+  if (!form.titulo.trim()) erros.titulo = 'Informe o título da entrega';
+  if (!form.vencimento) erros.vencimento = 'Informe a data e o horário';
+  return !temErros(erros);
+}
 async function salvar() {
   if (!props.pedidoId || !sugestao.value) return;
-  if (!form.titulo.trim() || !form.vencimento) return;
+  if (!validar()) return;
   salvando.value = true;
   try {
     await servicoAtividades.criar({
@@ -120,7 +133,7 @@ async function salvar() {
     });
     sucesso('Entrega agendada.');
     await queryClient.invalidateQueries({ queryKey: ['atividades'] });
-    await queryClient.invalidateQueries({ queryKey: ['pipeline-ecolume'] });
+    await queryClient.invalidateQueries({ queryKey: ['pipeline-comercial'] });
     emit('salvo');
     aberto.value = false;
   } catch (e) {
@@ -136,17 +149,19 @@ async function salvar() {
     <div v-if="carregando" class="py-8 text-sm text-texto-secundario">Carregando sugestões…</div>
     <div v-else class="space-y-3">
       <p v-if="sugestao" class="text-xs text-texto-secundario">
-        {{ sugestao.numero }} · {{ sugestao.negocioCodigo }}
-        · endereço sugerido da {{ sugestao.endereco.origem === 'OBRA' ? 'obra' : 'cliente' }}
+        {{ sugestao.numero }} · {{ sugestao.negocioCodigo }} · endereço sugerido da
+        {{ sugestao.endereco.origem === 'OBRA' ? 'obra' : 'cliente' }}
       </p>
       <div>
-        <Label>Título</Label>
-        <Input v-model="form.titulo" />
+        <Label obrigatorio>Título</Label>
+        <Input v-model="form.titulo" :invalido="!!erros.titulo" />
+        <MensagemErro :mensagem="erros.titulo" />
       </div>
       <div class="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label>Data / horário</Label>
-          <Input v-model="form.vencimento" type="datetime-local" />
+          <Label obrigatorio>Data / horário</Label>
+          <Input v-model="form.vencimento" type="datetime-local" :invalido="!!erros.vencimento" />
+          <MensagemErro :mensagem="erros.vencimento" />
         </div>
         <div>
           <Label>Período</Label>
@@ -164,7 +179,11 @@ async function salvar() {
         </div>
         <div>
           <Label>Telefone no local</Label>
-          <Input v-model="form.contatoLocalTelefone" mascara="telefone" placeholder="(11) 90000-0000" />
+          <Input
+            v-model="form.contatoLocalTelefone"
+            mascara="telefone"
+            placeholder="(11) 90000-0000"
+          />
         </div>
       </div>
       <div class="grid gap-3 sm:grid-cols-3">
@@ -194,7 +213,13 @@ async function salvar() {
       <div class="grid gap-3 sm:grid-cols-2">
         <div>
           <Label>CEP</Label>
-          <Input v-model="form.entregaCep" mascara="cep" placeholder="00000-000" />
+          <Input
+            v-model="form.entregaCep"
+            mascara="cep"
+            placeholder="00000-000"
+            :disabled="buscandoCep"
+          />
+          <p v-if="buscandoCep" class="text-[11px] text-texto-secundario">Buscando endereço…</p>
         </div>
         <div>
           <Label>Complemento</Label>
@@ -203,7 +228,7 @@ async function salvar() {
       </div>
       <div>
         <Label>Observações</Label>
-        <Textarea v-model="form.descricao"  :rows="2" />
+        <Textarea v-model="form.descricao" :rows="2" />
       </div>
       <div v-if="sugestao?.itensConferencia?.length" class="rounded-md border border-borda p-3">
         <p class="mb-2 text-xs font-semibold text-texto-secundario">Itens para conferência</p>

@@ -5,7 +5,7 @@ import {
   entradaEstoqueSchema,
   ajusteEstoqueSchema,
   PerfilUsuario,
-  StatusEstoqueEcolume,
+  StatusEstoqueComercial,
   TipoMovimentacaoEstoque,
 } from '@arcco/contratos';
 import type { z } from 'zod';
@@ -17,7 +17,7 @@ import { Perfis } from '../../common/decorators/perfis.decorator';
 import type { UsuarioAutenticado } from '../../common/auth/tipos';
 import { PermissoesService } from '../permissoes/permissoes.service';
 
-const STATUS_VALIDOS = new Set(Object.values(StatusEstoqueEcolume));
+const STATUS_VALIDOS = new Set(Object.values(StatusEstoqueComercial));
 const TIPOS_MOV = new Set(Object.values(TipoMovimentacaoEstoque));
 
 @Controller('produtos')
@@ -50,7 +50,8 @@ export class ProdutosController {
     @Query('limite') limite?: string,
   ) {
     const tipoOk =
-      tipo && TIPOS_MOV.has(tipo as (typeof TipoMovimentacaoEstoque)[keyof typeof TipoMovimentacaoEstoque])
+      tipo &&
+      TIPOS_MOV.has(tipo as (typeof TipoMovimentacaoEstoque)[keyof typeof TipoMovimentacaoEstoque])
         ? (tipo as (typeof TipoMovimentacaoEstoque)[keyof typeof TipoMovimentacaoEstoque])
         : undefined;
     return this.permissoes.filtrar(
@@ -82,8 +83,11 @@ export class ProdutosController {
     @Query('status') status?: string,
   ) {
     const statusOk =
-      status && STATUS_VALIDOS.has(status as (typeof StatusEstoqueEcolume)[keyof typeof StatusEstoqueEcolume])
-        ? (status as (typeof StatusEstoqueEcolume)[keyof typeof StatusEstoqueEcolume])
+      status &&
+      STATUS_VALIDOS.has(
+        status as (typeof StatusEstoqueComercial)[keyof typeof StatusEstoqueComercial],
+      )
+        ? (status as (typeof StatusEstoqueComercial)[keyof typeof StatusEstoqueComercial])
         : undefined;
     return this.permissoes.filtrar(
       usuario,
@@ -103,7 +107,10 @@ export class ProdutosController {
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Query('ativos') ativos?: string,
   ) {
-    return this.permissoes.filtrar(usuario, this.servico.listar(empresaId, ativos === '1' || ativos === 'true'));
+    return this.permissoes.filtrar(
+      usuario,
+      this.servico.listar(empresaId, ativos === '1' || ativos === 'true'),
+    );
   }
 
   @Get(':id/movimentacoes')

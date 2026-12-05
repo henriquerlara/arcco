@@ -1,34 +1,30 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { MotivoAjusteEstoque, PerfilUsuario, PermissaoComercial } from '@arcco/contratos';
 import { PrismaClient as PlatformClient } from '../../database/generated/platform';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PermissoesService } from '../permissoes/permissoes.service';
 import { ProdutosService } from './produtos.service';
-
-/** Banco local. Não altera as contas de demonstração além da leitura do que a migração preservou. */
-const ATIVO = process.env.ECOL_PRODUTO === '1';
+/** Banco local. Usa apenas empresas descartáveis, inclusive para conferir isolamento do catálogo preexistente. */
+const ATIVO = process.env.TESTE_PRODUTO === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
 const SEED = [
   { sku: 'SPOT-01', precoVenda: 89.9, estoqueAtual: 40 },
   { sku: 'FITA-5M', precoVenda: 149, estoqueAtual: 3 },
   { sku: 'PERF-AL', precoVenda: 62.5, estoqueAtual: 25 },
 ];
-
-describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
+describe.skipIf(!ATIVO)('no banco', { timeout: 30000 }, () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const produtos = new ProdutosService(operacional as never, auditoria, permissoes);
-
-  let ecolumeId = '';
-  let padraoId = '';
+  let empresaBaseId = '';
+  let empresaPrincipalId = '';
+  let empresaSecundariaId = '';
   let usuarioId = '';
-
   afterAll(async () => {
     for (const empresaId of empresas) {
       await operacional.movimentacaoEstoque.deleteMany({ where: { empresaId } });
@@ -37,69 +33,91 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 120_000);
-
-  // testTimeout 5s estoura sob suíte concorrente no Postgres compartilhado.
-  it('a migração preserva saldo, preço e movimentação dos produtos já existentes', async () => {
-    for (const esperado of SEED) {
-      const produto = await operacional.produto.findFirst({ where: { sku: esperado.sku } });
-      expect(produto).toMatchObject({
-        precoVenda: esperado.precoVenda,
-        estoqueAtual: esperado.estoqueAtual,
-        codigoInterno: null,
-        custoMedio: null,
-        ultimoPreco: null,
+  }, 120000);
+  beforeAll(async () => {
+    const base = await platform.empresa.create({
+      data: {
+        nome: `Base preexistente ${sufixo}`,
+        segmento: 'OUTRO',
+      },
+    });
+    empresas.push(base.id);
+    empresaBaseId = base.id;
+    for (const item of SEED) {
+      const produto = await operacional.produto.create({
+        data: { ...item, empresaId: base.id, nome: item.sku, codigoInterno: null },
+      });
+      await operacional.movimentacaoEstoque.create({
+        data: {
+          empresaId: base.id,
+          produtoId: produto.id,
+          tipo: 'ENTRADA',
+          quantidade: item.estoqueAtual,
+          saldoApos: item.estoqueAtual,
+        },
       });
     }
-    expect(await operacional.movimentacaoEstoque.count()).toBeGreaterThanOrEqual(3);
-    // Isola o seed: outras suítes ECOL no mesmo banco podem gravar custo em produtos novos.
-    const seedIds = (
-      await operacional.produto.findMany({
-        where: { sku: { in: SEED.map((s) => s.sku) } },
-        select: { id: true },
-      })
-    ).map((p) => p.id);
-    const comPrecoNoSeed = await operacional.movimentacaoEstoque.count({
-      where: { produtoId: { in: seedIds }, precoUnitarioCusto: { not: null } },
-    });
-    expect(comPrecoNoSeed).toBe(0);
   });
-
-  it('cria produto na empresa com flag e código interno, sem mexer no saldo alheio', async () => {
-    const antes = await operacional.produto.findFirstOrThrow({ where: { sku: 'SPOT-01' } });
-    const ecolume = await platform.empresa.create({
+  it('cria produto com código interno sem mexer em produtos preexistentes de outra empresa', async () => {
+    const antes = await operacional.produto.findFirstOrThrow({
+      where: { empresaId: empresaBaseId, sku: 'SPOT-01' },
+    });
+    const comercial = await platform.empresa.create({
       data: {
         nome: `PROD04 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const padrao = await platform.empresa.create({
       data: {
         nome: `PAD04 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, padrao.id);
-    ecolumeId = ecolume.id;
-    padraoId = padrao.id;
+    empresas.push(comercial.id, padrao.id);
+    empresaPrincipalId = comercial.id;
+    empresaSecundariaId = padrao.id;
     const usuario = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: 'ator',
-        email: `ecol04a.${sufixo}@teste.arcco.local`,
+        email: `teste04a.${sufixo}@teste.arcco.local`,
         senhaHash: 'nao-e-segredo-de-login',
         perfil: PerfilUsuario.VENDEDOR,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     usuarioId = usuario.id;
-
     const criado = await produtos.criar(
-      ecolumeId,
-      { nome: `Luminaria ${sufixo}`, precoVenda: 20, nomeFiscal: 'Luminaria fiscal', saldoInicial: 2 },
+      empresaPrincipalId,
+      {
+        nome: `Luminaria ${sufixo}`,
+        precoVenda: 20,
+        nomeFiscal: 'Luminaria fiscal',
+        saldoInicial: 2,
+      },
       usuarioId,
     );
     expect(criado.codigoInterno).toBe('CI-000001');
@@ -110,11 +128,10 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
     expect(depois.estoqueAtual).toBe(antes.estoqueAtual);
     expect(depois.precoVenda).toBe(antes.precoVenda);
   });
-
   it('gera códigos vazios sem renomear e sem alterar saldo, inclusive negativo', async () => {
     const semMovimento = await operacional.produto.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: 'Sem movimento',
         precoVenda: 8,
         estoqueAtual: 0,
@@ -123,7 +140,7 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
     });
     const comMovimento = await operacional.produto.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: 'Com movimento',
         precoVenda: 9,
         estoqueAtual: 5,
@@ -132,7 +149,7 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
     });
     await operacional.movimentacaoEstoque.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         produtoId: comMovimento.id,
         tipo: 'ENTRADA',
         quantidade: 5,
@@ -141,60 +158,76 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
     });
     const negativo = await operacional.produto.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: 'Negativo',
         precoVenda: 4,
         estoqueAtual: -2,
         criadoEm: new Date('2026-01-01T00:00:03.000Z'),
       },
     });
-
-    expect(await produtos.garantirCodigosInternos(ecolumeId)).toBe(3);
-    expect(await produtos.garantirCodigosInternos(ecolumeId)).toBe(0);
-
+    expect(await produtos.garantirCodigosInternos(empresaPrincipalId)).toBe(3);
+    expect(await produtos.garantirCodigosInternos(empresaPrincipalId)).toBe(0);
     const linhas = await operacional.produto.findMany({
       where: { id: { in: [semMovimento.id, comMovimento.id, negativo.id] } },
       orderBy: { criadoEm: 'asc' },
     });
-    expect(linhas.map((item) => item.codigoInterno)).toEqual(['CI-000002', 'CI-000003', 'CI-000004']);
+    expect(linhas.map((item) => item.codigoInterno)).toEqual([
+      'CI-000002',
+      'CI-000003',
+      'CI-000004',
+    ]);
     expect(linhas.map((item) => item.estoqueAtual)).toEqual([0, 5, -2]);
     expect(linhas.map((item) => item.precoVenda)).toEqual([8, 9, 4]);
-    expect(await operacional.movimentacaoEstoque.count({ where: { produtoId: comMovimento.id } })).toBe(1);
-
+    expect(
+      await operacional.movimentacaoEstoque.count({ where: { produtoId: comMovimento.id } }),
+    ).toBe(1);
     await expect(
-      produtos.atualizar(ecolumeId, semMovimento.id, { codigoInterno: 'CI-999999', nome: 'Sem movimento' }, usuarioId),
+      produtos.atualizar(
+        empresaPrincipalId,
+        semMovimento.id,
+        { codigoInterno: 'CI-999999', nome: 'Sem movimento' },
+        usuarioId,
+      ),
     ).rejects.toMatchObject({ codigo: 'CODIGO_INTERNO_IMUTAVEL' });
     const intacto = await operacional.produto.findFirstOrThrow({ where: { id: semMovimento.id } });
     expect(intacto.codigoInterno).toBe('CI-000002');
     expect(intacto.estoqueAtual).toBe(0);
   });
-
-  it('isola o código e omite a estrutura nova na empresa sem flag', async () => {
-    const outro = await produtos.criar(padraoId, { nome: `Legado ${sufixo}`, precoVenda: 15, saldoInicial: 1 });
-    expect(outro).not.toHaveProperty('codigoInterno');
-    expect(outro).not.toHaveProperty('nomeFiscal');
-    expect(outro).not.toHaveProperty('custoMedio');
+  it('todas as empresas usam código e estrutura de estoque com isolamento', async () => {
+    const outro = await produtos.criar(empresaSecundariaId, {
+      nome: `Legado ${sufixo}`,
+      precoVenda: 15,
+      saldoInicial: 1,
+    });
+    expect(outro).toHaveProperty('codigoInterno');
+    expect(outro).toHaveProperty('nomeFiscal');
+    expect(outro).toHaveProperty('custoMedio');
     expect(outro.estoqueAtual).toBe(1);
     expect(outro.precoVenda).toBe(15);
-    expect(await produtos.garantirCodigosInternos(padraoId)).toBe(0);
+    expect(await produtos.garantirCodigosInternos(empresaSecundariaId)).toBe(0);
     const gravado = await operacional.produto.findFirstOrThrow({ where: { id: outro.id } });
-    expect(gravado.codigoInterno).toBeNull();
-
-    const segunda = await produtos.criar(ecolumeId, { nome: `Outra ${sufixo}`, precoVenda: 3 });
+    expect(gravado.codigoInterno).toBe('CI-000001');
+    const segunda = await produtos.criar(empresaPrincipalId, {
+      nome: `Outra ${sufixo}`,
+      precoVenda: 3,
+    });
     expect(segunda.codigoInterno).toBe('CI-000005');
-    const daPadrao = await operacional.produto.findMany({ where: { empresaId: padraoId, codigoInterno: 'CI-000001' } });
-    expect(daPadrao).toHaveLength(0);
+    const daPadrao = await operacional.produto.findMany({
+      where: { empresaId: empresaSecundariaId, codigoInterno: 'CI-000001' },
+    });
+    expect(daPadrao).toHaveLength(1);
   });
-
   it('esconde custo, IPI e margem de quem não tem a permissão', async () => {
-    const produto = await operacional.produto.findFirstOrThrow({ where: { empresaId: ecolumeId, codigoInterno: 'CI-000001' } });
+    const produto = await operacional.produto.findFirstOrThrow({
+      where: { empresaId: empresaPrincipalId, codigoInterno: 'CI-000001' },
+    });
     await operacional.produto.update({
       where: { id: produto.id },
       data: { custoMedio: 7, ultimoPreco: 6, ipi: 1, margem: 20 },
     });
-    const bruto = await produtos.obter(ecolumeId, produto.id);
+    const bruto = await produtos.obter(empresaPrincipalId, produto.id);
     const semPermissao = await permissoes.filtrar(
-      { id: usuarioId, empresaId: ecolumeId, perfil: PerfilUsuario.VENDEDOR },
+      { id: usuarioId, empresaId: empresaPrincipalId, perfil: PerfilUsuario.VENDEDOR },
       bruto,
     );
     expect(semPermissao).not.toHaveProperty('custoMedio');
@@ -203,26 +236,38 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
     expect(semPermissao).not.toHaveProperty('margem');
     expect(semPermissao.precoVenda).toBe(20);
     expect(semPermissao.codigoInterno).toBe('CI-000001');
-
-    await permissoes.conceder(ecolumeId, usuarioId, [PermissaoComercial.VER_CUSTOS], usuarioId);
+    await permissoes.conceder(
+      empresaPrincipalId,
+      usuarioId,
+      [PermissaoComercial.VER_CUSTOS],
+      usuarioId,
+    );
     const comPermissao = await permissoes.filtrar(
-      { id: usuarioId, empresaId: ecolumeId, perfil: PerfilUsuario.VENDEDOR },
-      await produtos.obter(ecolumeId, produto.id),
+      { id: usuarioId, empresaId: empresaPrincipalId, perfil: PerfilUsuario.VENDEDOR },
+      await produtos.obter(empresaPrincipalId, produto.id),
     );
     expect(comPermissao.custoMedio).toBe(7);
     expect(comPermissao.precoVenda).toBe(20);
     const saldo = await operacional.produto.findFirstOrThrow({ where: { id: produto.id } });
     expect(saldo.estoqueAtual).toBe(2);
   });
-
   it('entrada e ajuste continuam só no saldo', async () => {
-    const produto = await operacional.produto.findFirstOrThrow({ where: { empresaId: ecolumeId, codigoInterno: 'CI-000001' } });
-    const movimentosAntes = await operacional.movimentacaoEstoque.count({ where: { produtoId: produto.id } });
-    const atualizado = await produtos.entrada(ecolumeId, produto.id, { quantidade: 1 }, usuarioId);
+    const produto = await operacional.produto.findFirstOrThrow({
+      where: { empresaId: empresaPrincipalId, codigoInterno: 'CI-000001' },
+    });
+    const movimentosAntes = await operacional.movimentacaoEstoque.count({
+      where: { produtoId: produto.id },
+    });
+    const atualizado = await produtos.entrada(
+      empresaPrincipalId,
+      produto.id,
+      { quantidade: 1 },
+      usuarioId,
+    );
     expect(atualizado.estoqueAtual).toBe(3);
     expect(atualizado.custoMedio).toBe(7);
     const ajustado = await produtos.ajuste(
-      ecolumeId,
+      empresaPrincipalId,
       produto.id,
       {
         saldoContado: 3,
@@ -233,8 +278,12 @@ describe.skipIf(!ATIVO)('ECOL-04a no banco', { timeout: 30_000 }, () => {
       { id: usuarioId, perfil: PerfilUsuario.PROPRIETARIO },
     );
     expect(ajustado.estoqueAtual).toBe(3);
-    expect(await operacional.movimentacaoEstoque.count({ where: { produtoId: produto.id } })).toBe(movimentosAntes + 1);
-    const spot = await operacional.produto.findFirstOrThrow({ where: { sku: 'SPOT-01' } });
+    expect(await operacional.movimentacaoEstoque.count({ where: { produtoId: produto.id } })).toBe(
+      movimentosAntes + 1,
+    );
+    const spot = await operacional.produto.findFirstOrThrow({
+      where: { empresaId: empresaBaseId, sku: 'SPOT-01' },
+    });
     expect(spot.estoqueAtual).toBe(40);
     expect(spot.precoVenda).toBe(89.9);
   });

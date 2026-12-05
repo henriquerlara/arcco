@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { ExternalLink } from 'lucide-vue-next';
-import { PersonalizacaoComercial } from '@arcco/contratos';
 import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import NavConfiguracoes from './NavConfiguracoes.vue';
 import Card from '@/components/ui/Card.vue';
@@ -11,23 +9,17 @@ import CardTitle from '@/components/ui/CardTitle.vue';
 import CardContent from '@/components/ui/CardContent.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Skeleton from '@/components/compartilhados/Skeleton.vue';
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
 import { servicoNotasFiscais } from '@/services';
-import { useAutenticacaoStore } from '@/stores/autenticacao';
-
-const auth = useAutenticacaoStore();
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-
+import { rotuloParametroFiscal } from '@/composables/rotulos-fiscais';
 const { data, isLoading, isError } = useQuery({
   queryKey: ['focus-nfe-status'],
   queryFn: () => servicoNotasFiscais.statusIntegracao(),
 });
-
 const { data: homolog } = useQuery({
   queryKey: ['fiscal', 'status-homologacao'],
   queryFn: () => servicoNotasFiscais.statusHomologacao(),
-  enabled: ecolume,
+  enabled: true,
   retry: false,
 });
 </script>
@@ -36,35 +28,43 @@ const { data: homolog } = useQuery({
   <div class="space-y-6">
     <CabecalhoPagina
       titulo="Nota fiscal"
-      descricao="Integração Focus NFe para emissão de NF-e a partir de orçamentos convertidos."
+      descricao="Integração Focus NFe para emissão de NF-e a partir dos pedidos."
     />
     <NavConfiguracoes />
 
     <Card>
       <CardHeader>
-        <CardTitle>Focus NFe</CardTitle>
+        <CardTitle class="inline-flex items-center gap-1.5">
+          <AjudaTermo termo="focus_nfe">Focus NFe</AjudaTermo>
+        </CardTitle>
       </CardHeader>
       <CardContent class="space-y-4 text-sm">
         <template v-if="isLoading">
           <Skeleton class="h-4 w-48" />
-          <Skeleton class="h-4 w-64" />
-        </template>
-        <template v-else-if="isError">
-          <p class="text-erro">Não foi possível consultar o status da integração.</p>
-        </template>
-        <template v-else-if="data">
+          <Skeleton class="h-4 w-64" /> </template
+        ><template v-else-if="isError">
+          <p class="text-erro">Não foi possível consultar o status da integração.</p> </template
+        ><template v-else-if="data">
           <div class="flex flex-wrap items-center gap-2">
             <Badge :variante="data.configurado ? 'sucesso' : 'alerta'">
-              {{ data.modo === 'mock' ? 'Modo mock' : 'Focus conectado' }}
+              {{
+                data.modo === 'mock' ? 'Demonstração — sem emissão real' : 'Integração configurada'
+              }}
             </Badge>
-            <Badge variante="neutro">
+            <Badge v-if="data.modo !== 'mock'" variante="neutro">
               Ambiente: {{ data.ambiente === 'producao' ? 'produção' : 'homologação' }}
             </Badge>
             <Badge v-if="homolog" :variante="homolog.p3Completo ? 'sucesso' : 'alerta'">
-              Parâmetros fiscais (P3): {{ homolog.p3Completo ? 'completos' : 'pendentes' }}
+              Dados fiscais: {{ homolog.p3Completo ? 'completos' : 'pendentes' }}
             </Badge>
           </div>
-          <p class="text-texto-secundario">{{ data.mensagem }}</p>
+          <p class="text-texto-secundario">
+            {{
+              data.modo === 'mock'
+                ? 'Integração não configurada no servidor. As ações são demonstrações, sem emissão na Sefaz ou envio de e-mail. Solicite a configuração ao administrador.'
+                : 'Integração configurada. Confira os dados fiscais e o ambiente antes de emitir.'
+            }}
+          </p>
 
           <div
             class="space-y-1 rounded border border-borda bg-superficie p-3"
@@ -72,14 +72,8 @@ const { data: homolog } = useQuery({
           >
             <p class="font-medium text-texto">Certificado digital A1</p>
             <p class="text-texto-secundario">
-              {{
-                data.certificado?.mensagem ??
-                'O certificado A1 e a senha são gerenciados no painel da Focus NFe.'
-              }}
-            </p>
-            <p class="text-xs text-texto-secundario">
-              O ARCCO não pede arquivo .pfx nem senha de certificado. Apenas o token da API fica em
-              variável de ambiente do servidor (<code class="text-texto">FOCUS_NFE_TOKEN</code>).
+              O certificado A1 e a senha são gerenciados no painel da Focus NFe. Solicite ao
+              administrador a configuração da integração no servidor.
             </p>
           </div>
 
@@ -89,29 +83,32 @@ const { data: homolog } = useQuery({
               <strong class="text-texto">
                 {{ homolog.emissaoRealHabilitada ? 'habilitada' : 'bloqueada' }}
               </strong>
-              · Carta de correção: {{ homolog.cartaCorrecaoReal ? 'Focus' : 'simulada (sem token)' }}
-              · E-mail DANFE/XML: {{ homolog.emailDanfeReal ? 'Focus' : 'simulado (sem token)' }}
+              · Carta de correção:
+              {{ homolog.cartaCorrecaoReal ? 'Focus' : 'somente demonstração' }} · E-mail DANFE/XML:
+              {{ homolog.emailDanfeReal ? 'Focus' : 'somente demonstração' }}
             </p>
             <p v-if="homolog.p3Faltando.length" class="text-xs">
-              A preencher pelo contador (ECOL-02/P3):
-              <span class="text-texto">{{ homolog.p3Faltando.join(', ') }}</span>
+              Confirme com o contador em Parâmetros → Dados fiscais:
+              <span class="text-texto">{{
+                homolog.p3Faltando.map(rotuloParametroFiscal).join(', ')
+              }}</span>
             </p>
             <p class="text-xs">
-              Produção nunca é habilitada automaticamente; a homologação Sefaz real depende de
-              token, parâmetros P3 e validação do contador.
+              A emissão em produção depende da integração configurada e dos dados fiscais validados
+              pelo contador. Homologação é um ambiente de testes da Sefaz, diferente da demonstração
+              local.
             </p>
           </div>
 
           <ul class="list-disc space-y-1 pl-5 text-texto-secundario">
             <li>
-              Configure <code class="text-texto">FOCUS_NFE_TOKEN</code> e
-              <code class="text-texto">FOCUS_NFE_ENV</code> no <code class="text-texto">.env</code> da
-              API.
+              Solicite ao administrador a configuração da integração e a confirmação do ambiente de
+              emissão.
             </li>
             <li>Cadastre CNPJ/IE da empresa e endereço fiscal em Empresa.</li>
-            <li>Cadastre NCM nos produtos e CPF/CNPJ na pessoa do negócio.</li>
+            <li>Cadastre NCM nos produtos e CPF/CNPJ no cadastro do cliente.</li>
             <li>
-              Emita pelo detalhe do negócio (etapa Ganha + orçamento convertido).
+              Emita pelo pedido no detalhe do negócio ou acesse Fiscal → Pendentes de emissão.
             </li>
           </ul>
           <a

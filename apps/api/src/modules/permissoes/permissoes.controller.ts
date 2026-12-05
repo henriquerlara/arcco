@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
-import { GRUPOS_PERMISSAO_UI, PERMISSOES_COMERCIAIS, PerfilUsuario } from '@arcco/contratos';
+import { PerfilUsuario } from '@arcco/contratos';
 import { EmpresaAtual } from '../../common/decorators/empresa-atual.decorator';
 import { UsuarioAtual } from '../../common/decorators/usuario-atual.decorator';
 import { Perfis } from '../../common/decorators/perfis.decorator';
@@ -23,11 +23,8 @@ export class PermissoesController {
   constructor(private readonly servico: PermissoesService) {}
 
   @Get('catalogo')
-  catalogo() {
-    return {
-      chaves: PERMISSOES_COMERCIAIS,
-      grupos: GRUPOS_PERMISSAO_UI,
-    };
+  catalogo(@EmpresaAtual() empresaId: string) {
+    return this.servico.catalogo(empresaId);
   }
 
   @Get('usuarios/:usuarioId')

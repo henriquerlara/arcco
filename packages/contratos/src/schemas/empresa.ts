@@ -26,21 +26,6 @@ export const chatbotConfigSchema = z.object({
   textoPerguntaProjeto: z.string().default('a lista de materiais'),
 });
 
-/**
- * Personalização comercial por empresa. Ausência da chave equivale a PADRAO.
- * Não deriva do segmento: iluminação sem esta chave continua no produto compartilhado.
- */
-export const PersonalizacaoComercial = {
-  PADRAO: 'PADRAO',
-  ECOLUME: 'ECOLUME',
-} as const;
-export type PersonalizacaoComercial =
-  (typeof PersonalizacaoComercial)[keyof typeof PersonalizacaoComercial];
-
-export const personalizacaoComercialSchema = z
-  .enum([PersonalizacaoComercial.PADRAO, PersonalizacaoComercial.ECOLUME])
-  .default(PersonalizacaoComercial.PADRAO);
-
 const motivoPerdaConfigSchema = z.object({
   codigo: z.string().trim().min(1).max(40),
   rotulo: z.string().trim().min(1).max(120),
@@ -48,7 +33,7 @@ const motivoPerdaConfigSchema = z.object({
 });
 
 /**
- * ECOL-02 — campos opcionais no JSON de empresa.
+ * campos opcionais no JSON de empresa.
  * passthrough preserva chaves futuras / já gravadas sem wipe.
  */
 export const configuracoesEmpresaSchema = z
@@ -58,8 +43,6 @@ export const configuracoesEmpresaSchema = z
     onboardingConcluido: z.boolean().optional().default(false),
     /** Dias corridos até o follow-up automático após enviar orçamento. */
     diasFollowUpOrcamento: z.number().int().min(1).max(30).optional().default(3),
-    personalizacaoComercial: personalizacaoComercialSchema,
-    // ECOL-02
     diasOrcamentoSemMovimentacao: z.number().int().min(1).max(90).optional(),
     diasChecklistPendente: z.number().int().min(1).max(90).optional(),
     rtPadraoParceiro: z.number().min(0).max(100).optional(),
@@ -108,5 +91,10 @@ export const configuracoesEmpresaPadrao = (): ConfiguracoesEmpresa => ({
   },
   onboardingConcluido: false,
   diasFollowUpOrcamento: 3,
-  personalizacaoComercial: PersonalizacaoComercial.PADRAO,
 });
+
+/** Configurações expostas pela API: somente as preferências do contrato atual. */
+export function configuracoesPublicasEmpresa(valor: unknown): ConfiguracoesEmpresa {
+  const atual = valor && typeof valor === 'object' && !Array.isArray(valor) ? valor : {};
+  return configuracoesEmpresaSchema.strip().parse({ ...configuracoesEmpresaPadrao(), ...atual });
+}

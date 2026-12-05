@@ -12,7 +12,7 @@ export type EntradaCusto = {
   custoMedioAnterior: number | null;
   quantidadeEntrada: number;
   precoUnitario: number;
-  /** Obrigatório quando saldo > 0 e média nula (decisão ECOL-05 opção 3). */
+  /** Obrigatório quando saldo > 0 e média nula (decisão opção 3). */
   custoReferenciaSaldo?: number | null;
 };
 

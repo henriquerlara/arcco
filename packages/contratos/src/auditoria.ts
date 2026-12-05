@@ -2,9 +2,10 @@ import { z } from 'zod';
 
 /**
  * Tipos da seção 16.3. Os que ainda não têm fluxo no produto ficam reservados
- * para as tarefas seguintes. A consulta é a ECOL-27b.
+ * para as tarefas seguintes. A consulta é a .
  */
 export const TipoAuditoria = {
+  ALTERACAO_MODULOS: 'ALTERACAO_MODULOS',
   ALTERACAO_PRECO: 'ALTERACAO_PRECO',
   ALTERACAO_PARAMETRO_COMERCIAL: 'ALTERACAO_PARAMETRO_COMERCIAL',
   ENTRADA_ESTOQUE: 'ENTRADA_ESTOQUE',
@@ -32,8 +33,9 @@ const CATALOGO = new Set<string>(TIPOS_AUDITORIA);
 /** Reservados sem fluxo de gravação ainda. */
 export const TIPOS_AUDITORIA_RESERVADOS = [] as const;
 
-/** Rótulos curtos para a consulta administrativa (ECOL-27b). */
+/** Rótulos curtos para a consulta administrativa (). */
 export const ROTULO_TIPO_AUDITORIA: Record<TipoAuditoria, string> = {
+  ALTERACAO_MODULOS: 'Módulos da empresa',
   ALTERACAO_PRECO: 'Alteração de preço',
   ALTERACAO_PARAMETRO_COMERCIAL: 'Parâmetro comercial',
   ENTRADA_ESTOQUE: 'Entrada de estoque',

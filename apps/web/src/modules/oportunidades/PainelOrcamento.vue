@@ -10,9 +10,9 @@ import {
   List,
   ShoppingCart,
   Trash2,
+  ChevronDown,
 } from 'lucide-vue-next';
 import {
-  PersonalizacaoComercial,
   PermissaoComercial,
   calcularMargemEfetiva,
   calcularPrecoUnitarioLinha,
@@ -27,10 +27,12 @@ import Badge from '@/components/ui/Badge.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
 import Select from '@/components/ui/Select.vue';
 import Textarea from '@/components/ui/Textarea.vue';
 import ModalConfirmacao from '@/components/compartilhados/ModalConfirmacao.vue';
 import AssistenteConversaoPedido from './AssistenteConversaoPedido.vue';
+import { rotuloStatusOrcamento } from '@/composables/rotulos';
 import type { Orcamento, Produto } from '@/types';
 import {
   servicoArquivos,
@@ -39,71 +41,60 @@ import {
   servicoProdutos,
 } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
 import { formatarMoeda, parsearMoeda } from '@/composables/formatadores';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
-
 const props = defineProps<{
   oportunidadeId: string;
   codigoPedido: string;
   podeEnviar: boolean;
 }>();
-
-const emit = defineEmits<{ (e: 'atualizado'): void }>();
-
+const emit = defineEmits<{
+  (e: 'atualizado'): void;
+}>();
 const auth = useAutenticacaoStore();
-const ecolume = computed(
-  () => auth.empresa?.personalizacaoComercial === PersonalizacaoComercial.ECOLUME,
-);
-const podeVerCustos = computed(() =>
-  auth.temPermissaoComercial(PermissaoComercial.VER_CUSTOS),
-);
+const podeVerCustos = computed(() => auth.temPermissaoComercial(PermissaoComercial.VER_CUSTOS));
 const podeConverterPedido = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.CONVERTER_PEDIDO),
 );
-
 const STATUS_CONVERSIVEIS = new Set(['RASCUNHO', 'ENVIADO', 'ACEITO']);
 const conversaoAberta = ref(false);
 const orcamentoConversaoId = ref<string | null>(null);
-
 function abrirConversao(o: Orcamento) {
   orcamentoConversaoId.value = o.id;
   conversaoAberta.value = true;
 }
-
 function aposConversao() {
   void refetch();
   void queryClient.invalidateQueries({ queryKey: ['pedidos', props.oportunidadeId] });
-  void queryClient.invalidateQueries({ queryKey: ['pipeline-ecolume'] });
+  void queryClient.invalidateQueries({ queryKey: ['pipeline-comercial'] });
   void queryClient.invalidateQueries({ queryKey: ['oportunidade', props.oportunidadeId] });
   emit('atualizado');
 }
-
 function podeConverterOrcamento(o: Orcamento) {
-  return ecolume.value && podeConverterPedido.value && STATUS_CONVERSIVEIS.has(o.status);
+  return podeConverterPedido.value && STATUS_CONVERSIVEIS.has(o.status) && podeUsarItens(o);
 }
-
+function podeUsarItens(o: Orcamento) {
+  return auth.temModulo('estoque') || !(o.itens ?? []).some((i) => i.produtoId);
+}
 const queryClient = useQueryClient();
 const { notificarErro, sucesso } = useNotificacao();
-
 const { data: orcamentos, refetch } = useQuery({
   queryKey: computed(() => ['orcamentos', props.oportunidadeId]),
   queryFn: () => servicoOrcamentos.listar(props.oportunidadeId),
 });
-
 const { data: produtos } = useQuery({
   queryKey: ['produtos', 'ativos'],
   queryFn: () => servicoProdutos.listar(true),
+  enabled: computed(() => auth.temModulo('estoque')),
 });
-
 const { data: fornecedores } = useQuery({
   queryKey: ['fornecedores', 'orcamento'],
   queryFn: () => servicoFornecedores.listar(),
-  enabled: ecolume,
+  enabled: computed(() => auth.temModulo('estoque')),
 });
-
 const lista = computed(() => orcamentos.value ?? []);
-const vigente = computed(() => lista.value.find((o) => o.vigente) ?? lista.value[0] ?? null);
-
 const editorAberto = ref(false);
 const enviando = ref(false);
 const salvando = ref(false);
@@ -114,14 +105,13 @@ const excluindo = ref(false);
 const orcamentoParaExcluir = ref<Orcamento | null>(null);
 const editandoId = ref<string | null>(null);
 const textoEnvio = ref('');
+const errosEnvio = criarErrosFormulario();
 const modalEnvio = ref(false);
 const orcamentoParaEnvio = ref<Orcamento | null>(null);
 const modalDetalhes = ref(false);
 const orcamentoDetalhes = ref<Orcamento | null>(null);
 const modalCadastroRapido = ref(false);
-
 type ModoLinha = 'CATALOGO' | 'NOVO' | 'AVULSO';
-
 type LinhaEditor = {
   modo: ModoLinha;
   produtoId: string;
@@ -137,9 +127,12 @@ type LinhaEditor = {
   precoManual: boolean;
   codigoInterno: string | null;
   fornecedorId: string;
+  /** Detalhe custo/IPI/ST/multiplicador — recolhido por padrão pra preço direto. */
+  precificacaoAberta: boolean;
 };
-
-function linhaVazia(modo: ModoLinha = 'CATALOGO'): LinhaEditor {
+function linhaVazia(
+  modo: ModoLinha = auth.temModulo('estoque') ? 'CATALOGO' : 'AVULSO',
+): LinhaEditor {
   return {
     modo,
     produtoId: '',
@@ -155,22 +148,20 @@ function linhaVazia(modo: ModoLinha = 'CATALOGO'): LinhaEditor {
     precoManual: modo === 'AVULSO',
     codigoInterno: null,
     fornecedorId: '',
+    precificacaoAberta: modo === 'NOVO',
   };
 }
-
 const opcoesFornecedor = computed(() =>
   (fornecedores.value ?? []).map((f) => ({
     valor: f.id,
     rotulo: f.nomeCurto ? `${f.nomeCurto} — ${f.nome}` : f.nome,
   })),
 );
-
 const linhas = ref<LinhaEditor[]>([linhaVazia()]);
 const descontoValor = ref(0);
 const descontoTipo = ref<'VALOR' | 'PERCENTUAL'>('VALOR');
 const descontoPercentual = ref(0);
 const observacoes = ref('');
-
 const opcoesProduto = computed(() =>
   (produtos.value ?? []).map((p) => {
     const rotulo = [
@@ -185,7 +176,6 @@ const opcoesProduto = computed(() =>
     return { valor: p.id, rotulo };
   }),
 );
-
 const avisos = computed(() => {
   const mapa = new Map((produtos.value ?? []).map((p) => [p.id, p]));
   return linhas.value
@@ -200,9 +190,12 @@ const avisos = computed(() => {
         disponivel: p.estoqueAtual,
       };
     })
-    .filter(Boolean) as Array<{ nome: string; solicitado: number; disponivel: number }>;
+    .filter(Boolean) as Array<{
+    nome: string;
+    solicitado: number;
+    disponivel: number;
+  }>;
 });
-
 const totalPreview = computed(() => {
   const sub = linhas.value.reduce((acc, l) => acc + l.quantidade * l.precoUnitario, 0);
   if (descontoTipo.value === 'PERCENTUAL') {
@@ -210,11 +203,9 @@ const totalPreview = computed(() => {
   }
   return Math.max(0, sub - (descontoValor.value || 0));
 });
-
 function produtoPorId(id: string): Produto | undefined {
   return (produtos.value ?? []).find((p) => p.id === id);
 }
-
 function recalcularLinha(linha: LinhaEditor) {
   if (linha.precoManual && podeVerCustos.value) return;
   const calc = calcularPrecoUnitarioLinha({
@@ -228,7 +219,54 @@ function recalcularLinha(linha: LinhaEditor) {
     linha.precoManual = false;
   }
 }
-
+function temCustoNumerico(valor: number | null | undefined): boolean {
+  return valor != null && Number.isFinite(valor) && valor > 0;
+}
+/** Só oferece bases que o produto realmente tem. */
+function opcoesBaseCusto(produtoId: string) {
+  const p = produtoPorId(produtoId);
+  const opcoes: Array<{
+    valor: string;
+    rotulo: string;
+  }> = [];
+  if (temCustoNumerico(p?.ultimoPreco)) {
+    opcoes.push({
+      valor: 'ULTIMO_PRECO',
+      rotulo: `Último preço (${formatarMoeda(p!.ultimoPreco!)})`,
+    });
+  }
+  if (temCustoNumerico(p?.custoMedio)) {
+    opcoes.push({
+      valor: 'CUSTO_MEDIO',
+      rotulo: `Custo médio (${formatarMoeda(p!.custoMedio!)})`,
+    });
+  }
+  opcoes.push({ valor: 'INFORMADO', rotulo: 'Informar na mão' });
+  return opcoes;
+}
+function garantirBaseDisponivel(linha: LinhaEditor) {
+  const opcoes = opcoesBaseCusto(linha.produtoId);
+  if (!opcoes.some((o) => o.valor === linha.baseCusto)) {
+    linha.baseCusto = 'INFORMADO';
+  }
+}
+/** O que falta para IPI/ST/margem gerarem preço. */
+function pendenciasPrecificacao(linha: LinhaEditor): string[] {
+  const faltas: string[] = [];
+  if (!temCustoNumerico(linha.custoBase)) faltas.push('custo base');
+  if (linha.margem == null || !Number.isFinite(linha.margem) || linha.margem <= 0) {
+    faltas.push('multiplicador de preço');
+  }
+  return faltas;
+}
+function precoPelaFormula(linha: LinhaEditor): number | null {
+  return calcularPrecoUnitarioLinha({
+    custoBase: linha.custoBase,
+    ipiPercentual: linha.ipiPercentual,
+    stPercentual: linha.stPercentual,
+    margem: linha.margem,
+  });
+}
 function margemEfetivaLinha(linha: LinhaEditor): number | null {
   if (!linha.precoManual) return linha.margem;
   return calcularMargemEfetiva({
@@ -238,7 +276,6 @@ function margemEfetivaLinha(linha: LinhaEditor): number | null {
     stPercentual: linha.stPercentual,
   });
 }
-
 function aoEscolherProduto(idx: number, produtoId: string) {
   const p = produtoPorId(produtoId);
   if (!p) return;
@@ -263,12 +300,13 @@ function aoEscolherProduto(idx: number, produtoId: string) {
     precoManual: false,
     codigoInterno: p.codigoInterno ?? null,
     fornecedorId: p.fornecedorId ?? '',
+    precificacaoAberta: linhas.value[idx]?.precificacaoAberta ?? false,
   };
+  garantirBaseDisponivel(linha);
   recalcularLinha(linha);
   if (linha.precoUnitario === 0 && p.precoSugerido) linha.precoUnitario = p.precoSugerido;
   linhas.value[idx] = linha;
 }
-
 function aoEscolherFornecedor(idx: number, fornecedorId: string) {
   const linha = linhas.value[idx];
   if (!linha) return;
@@ -279,37 +317,36 @@ function aoEscolherFornecedor(idx: number, fornecedorId: string) {
     recalcularLinha(linha);
   }
 }
-
 function aoMudarBase(idx: number, base: BaseCustoItemOrcamento) {
   const linha = linhas.value[idx];
   if (!linha) return;
+  const permitidas = new Set(opcoesBaseCusto(linha.produtoId).map((o) => o.valor));
+  if (!permitidas.has(base)) {
+    linha.baseCusto = 'INFORMADO';
+    return;
+  }
   linha.baseCusto = base;
   const p = produtoPorId(linha.produtoId);
-  if (base === 'ULTIMO_PRECO') linha.custoBase = p?.ultimoPreco ?? linha.custoBase;
-  else if (base === 'CUSTO_MEDIO') linha.custoBase = p?.custoMedio ?? linha.custoBase;
+  if (base === 'ULTIMO_PRECO') linha.custoBase = p?.ultimoPreco ?? null;
+  else if (base === 'CUSTO_MEDIO') linha.custoBase = p?.custoMedio ?? null;
   linha.precoManual = false;
   recalcularLinha(linha);
 }
-
 function aoEditarPreco(idx: number, valor: number) {
   const linha = linhas.value[idx];
   if (!linha || !podeVerCustos.value) return;
   linha.precoUnitario = valor;
   linha.precoManual = true;
 }
-
 function adicionarLinha() {
   linhas.value.push(linhaVazia('CATALOGO'));
 }
-
 function adicionarItemNovo() {
   linhas.value.push(linhaVazia('NOVO'));
 }
-
 function adicionarItemAvulso() {
   linhas.value.push(linhaVazia('AVULSO'));
 }
-
 function abrirNovo() {
   editandoId.value = null;
   linhas.value = [linhaVazia()];
@@ -319,26 +356,29 @@ function abrirNovo() {
   observacoes.value = '';
   editorAberto.value = true;
 }
-
 function abrirEdicao(o: Orcamento) {
   if (o.status !== 'RASCUNHO') return;
   editandoId.value = o.id;
-  linhas.value = o.itens.map((i) => ({
-    modo: (i.produtoId ? 'CATALOGO' : 'AVULSO') as ModoLinha,
-    produtoId: i.produtoId ?? '',
-    nome: i.nome,
-    unidade: i.unidade,
-    quantidade: i.quantidade,
-    precoUnitario: i.precoUnitario,
-    baseCusto: i.baseCusto ?? (i.produtoId ? 'ULTIMO_PRECO' : 'INFORMADO'),
-    custoBase: i.custoBase ?? null,
-    ipiPercentual: i.ipiPercentual ?? 0,
-    stPercentual: i.stPercentual ?? 0,
-    margem: i.margem ?? null,
-    precoManual: Boolean(i.precoManual) || !i.produtoId,
-    codigoInterno: i.codigoInterno ?? null,
-    fornecedorId: '',
-  }));
+  linhas.value = o.itens.map((i) => {
+    const precoManual = Boolean(i.precoManual) || !i.produtoId;
+    return {
+      modo: (i.produtoId ? 'CATALOGO' : 'AVULSO') as ModoLinha,
+      produtoId: i.produtoId ?? '',
+      nome: i.nome,
+      unidade: i.unidade,
+      quantidade: i.quantidade,
+      precoUnitario: i.precoUnitario,
+      baseCusto: i.baseCusto ?? (i.produtoId ? 'ULTIMO_PRECO' : 'INFORMADO'),
+      custoBase: i.custoBase ?? null,
+      ipiPercentual: i.ipiPercentual ?? 0,
+      stPercentual: i.stPercentual ?? 0,
+      margem: i.margem ?? null,
+      precoManual,
+      codigoInterno: i.codigoInterno ?? null,
+      fornecedorId: '',
+      precificacaoAberta: Boolean(i.produtoId) && !precoManual,
+    };
+  });
   if (linhas.value.length === 0) linhas.value = [linhaVazia()];
   descontoValor.value = o.descontoValor;
   descontoTipo.value = o.descontoTipo ?? 'VALOR';
@@ -346,27 +386,12 @@ function abrirEdicao(o: Orcamento) {
   observacoes.value = o.observacoes ?? '';
   editorAberto.value = true;
 }
-
 function formatarDataHora(iso: string | null | undefined) {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   return d.toLocaleString('pt-BR');
 }
-
-function rotuloStatus(status: string) {
-  const mapa: Record<string, string> = {
-    RASCUNHO: 'Rascunho',
-    ENVIADO: 'Enviado',
-    ACEITO: 'Aceito',
-    CANCELADO: 'Cancelado',
-    CONVERTIDO: 'Convertido',
-    SUBSTITUIDO: 'Substituído',
-    RECUSADO: 'Recusado',
-  };
-  return mapa[status] ?? status;
-}
-
 function montarPayloadItens(salvarNovosNoCadastro: boolean) {
   return linhas.value
     .filter((l) => l.nome || l.produtoId)
@@ -379,7 +404,6 @@ function montarPayloadItens(salvarNovosNoCadastro: boolean) {
         precoUnitario: Number(l.precoUnitario) || 0,
         desconto: 0,
       };
-      if (!ecolume.value) return base;
       const novoNoCadastro = l.modo === 'NOVO' && salvarNovosNoCadastro;
       return {
         ...base,
@@ -390,16 +414,12 @@ function montarPayloadItens(salvarNovosNoCadastro: boolean) {
         stPercentual: l.stPercentual,
         margem: l.margem,
         precoManual: l.modo === 'AVULSO' ? true : l.precoManual,
-        ...(novoNoCadastro
-          ? { salvarNoCadastro: true, fornecedorId: l.fornecedorId || null }
-          : {}),
+        ...(novoNoCadastro ? { salvarNoCadastro: true, fornecedorId: l.fornecedorId || null } : {}),
       };
     });
 }
-
 async function persistirOrcamento(salvarNovosNoCadastro: boolean) {
   const itens = montarPayloadItens(salvarNovosNoCadastro);
-  if (!ecolume.value && itens.length === 0) return;
   salvando.value = true;
   try {
     const payloadDesconto = {
@@ -430,29 +450,25 @@ async function persistirOrcamento(salvarNovosNoCadastro: boolean) {
     salvando.value = false;
   }
 }
-
 async function salvar() {
-  const temNovo = ecolume.value && linhas.value.some((l) => l.modo === 'NOVO' && l.nome.trim());
+  const temNovo = linhas.value.some((l) => l.modo === 'NOVO' && l.nome.trim());
   if (temNovo) {
     modalCadastroRapido.value = true;
     return;
   }
   await persistirOrcamento(false);
 }
-
 async function confirmarCadastroRapido(salvarNoCadastro: boolean) {
   modalCadastroRapido.value = false;
   await persistirOrcamento(salvarNoCadastro);
 }
-
 async function garantirPdf(o: Orcamento): Promise<Orcamento> {
-  // ECOLUME enviado: backend também recusa regenerar; evita round-trip desnecessário.
-  if (ecolume.value && o.status !== 'RASCUNHO' && o.arquivoId) return o;
+  // COMERCIAL enviado: backend também recusa regenerar; evita round-trip desnecessário.
+  if (o.status !== 'RASCUNHO' && o.arquivoId) return o;
   const atualizado = await servicoOrcamentos.gerarPdf(o.id);
   await refetch();
   return atualizado;
 }
-
 async function gerarPdf(o: Orcamento) {
   try {
     const atualizado = await garantirPdf(o);
@@ -466,7 +482,6 @@ async function gerarPdf(o: Orcamento) {
     notificarErro(e);
   }
 }
-
 async function duplicar(o: Orcamento) {
   duplicando.value = true;
   try {
@@ -480,7 +495,6 @@ async function duplicar(o: Orcamento) {
     duplicando.value = false;
   }
 }
-
 async function marcarEnviado(o: Orcamento) {
   if (o.status !== 'RASCUNHO') return;
   marcandoEnviado.value = true;
@@ -496,20 +510,16 @@ async function marcarEnviado(o: Orcamento) {
     marcandoEnviado.value = false;
   }
 }
-
 function podeExcluirOrcamento(o: Orcamento) {
   return (
-    ecolume.value &&
     o.status === 'RASCUNHO' &&
     auth.temPermissaoComercial(PermissaoComercial.EXCLUIR_ORCAMENTO_RASCUNHO)
   );
 }
-
 function pedirExclusao(o: Orcamento) {
   orcamentoParaExcluir.value = o;
   confirmarExclusao.value = true;
 }
-
 async function excluirOrcamento() {
   const o = orcamentoParaExcluir.value;
   if (!o) return;
@@ -528,21 +538,21 @@ async function excluirOrcamento() {
     excluindo.value = false;
   }
 }
-
-function prepararEnvio(o: Orcamento) {
-  orcamentoParaEnvio.value = o;
-  textoEnvio.value =
-    `Olá! Segue o orçamento *${o.numero}* do pedido *${props.codigoPedido}* no valor de *${formatarMoeda(o.total)}*.\n\nQualquer dúvida, estou à disposição.`;
-  modalEnvio.value = true;
-}
-
 function abrirDetalhes(o: Orcamento) {
   orcamentoDetalhes.value = o;
   modalDetalhes.value = true;
 }
-
+watch(modalEnvio, (aberto) => {
+  if (aberto) limparErros(errosEnvio);
+});
+function validarEnvio(): boolean {
+  limparErros(errosEnvio);
+  if (!textoEnvio.value.trim()) errosEnvio.texto = 'Informe a mensagem do WhatsApp';
+  return !temErros(errosEnvio);
+}
 async function confirmarEnvio() {
-  if (!orcamentoParaEnvio.value || !textoEnvio.value.trim()) return;
+  if (!orcamentoParaEnvio.value) return;
+  if (!validarEnvio()) return;
   enviando.value = true;
   try {
     await servicoOrcamentos.enviar(orcamentoParaEnvio.value.id, textoEnvio.value.trim());
@@ -557,7 +567,6 @@ async function confirmarEnvio() {
     enviando.value = false;
   }
 }
-
 watch(
   () => props.oportunidadeId,
   () => refetch(),
@@ -570,19 +579,13 @@ watch(
       <CardTitle>Orçamento</CardTitle>
       <Button tamanho="sm" @click="abrirNovo">
         <Plus class="size-4" />
-        {{ ecolume ? 'Novo orçamento' : 'Montar' }}
+        {{ 'Novo orçamento' }}
       </Button>
     </CardHeader>
     <CardContent class="space-y-4">
       <p v-if="lista.length === 0" class="text-sm text-texto-secundario">
-        <template v-if="ecolume">
-          Crie um orçamento em branco ou com itens. Após marcar como enviado, ele fica somente
-          leitura — use Duplicar para uma nova versão.
-        </template>
-        <template v-else>
-          Monte o orçamento com produtos do catálogo. O PDF é gerado pela ARCCO e a baixa de estoque
-          só acontece ao marcar o negócio como Fechado.
-        </template>
+        Crie um orçamento em branco ou com itens. Após marcar como enviado, ele fica somente leitura
+        — use Duplicar para uma nova versão.
       </p>
 
       <div v-for="o in lista" :key="o.id" class="rounded-md border border-borda p-3">
@@ -591,46 +594,29 @@ watch(
             <div class="flex flex-wrap items-center gap-2">
               <p class="font-medium text-texto">{{ o.numero }}</p>
               <Badge :variante="o.status === 'ENVIADO' || o.vigente ? 'sucesso' : 'neutro'">
-                {{ rotuloStatus(o.status) }}
+                {{ rotuloStatusOrcamento(o.status) }}
                 <template v-if="o.vigente"> · vigente</template>
               </Badge>
             </div>
             <p class="mt-1 text-sm text-texto-secundario">
-              <template v-if="ecolume">
-                {{ codigoPedido }} ·
-                {{
-                  o.criadoEm
-                    ? new Date(o.criadoEm).toLocaleDateString('pt-BR')
-                    : '—'
-                }}
-                · {{ formatarMoeda(o.total) }}
-                <template v-if="o.enviadoEm">
-                  · Enviado {{ formatarDataHora(o.enviadoEm) }}
-                </template>
-              </template>
-              <template v-else>
-                Pedido {{ codigoPedido }} · v{{ o.versao }} · {{ o.itens.length }} item(ns) ·
-                {{ formatarMoeda(o.total) }}
+              {{ codigoPedido }} ·
+              {{ o.criadoEm ? new Date(o.criadoEm).toLocaleDateString('pt-BR') : '—' }}
+              · {{ formatarMoeda(o.total) }}
+              <template v-if="o.enviadoEm">
+                · Enviado {{ formatarDataHora(o.enviadoEm) }}
               </template>
             </p>
-            <p
-              v-if="o.orcamentoOrigem?.numero"
-              class="mt-0.5 text-xs text-texto-secundario"
-            >
+            <p v-if="o.orcamentoOrigem?.numero" class="mt-0.5 text-xs text-texto-secundario">
               Baseado em {{ o.orcamentoOrigem.numero }}
             </p>
           </div>
           <div class="flex flex-col items-stretch gap-2 sm:items-end">
             <div class="flex flex-wrap justify-end gap-1">
-              <Button
-                v-if="podeConverterOrcamento(o)"
-                tamanho="sm"
-                @click="abrirConversao(o)"
-              >
+              <Button v-if="podeConverterOrcamento(o)" tamanho="sm" @click="abrirConversao(o)">
                 <ShoppingCart class="size-4" /> Converter em pedido
               </Button>
               <Button
-                v-if="ecolume && o.status === 'RASCUNHO'"
+                v-if="o.status === 'RASCUNHO'"
                 tamanho="sm"
                 :carregando="marcandoEnviado"
                 @click="marcarEnviado(o)"
@@ -638,18 +624,11 @@ watch(
                 <Send class="size-4" /> Marcar como enviado
               </Button>
               <Button
-                v-if="o.status === 'RASCUNHO'"
+                v-if="o.status === 'RASCUNHO' && podeUsarItens(o)"
                 tamanho="sm"
                 @click="abrirEdicao(o)"
               >
                 Editar
-              </Button>
-              <Button
-                v-if="!ecolume && podeEnviar && (o.status === 'RASCUNHO' || o.status === 'ENVIADO')"
-                tamanho="sm"
-                @click="prepararEnvio(o)"
-              >
-                <Send class="size-4" /> Enviar
               </Button>
             </div>
             <div class="flex flex-wrap justify-end gap-1">
@@ -657,7 +636,6 @@ watch(
                 <List class="size-4" /> Detalhes
               </Button>
               <Button
-                v-if="ecolume"
                 variante="contorno"
                 tamanho="sm"
                 :carregando="duplicando"
@@ -680,6 +658,11 @@ watch(
           </div>
         </div>
 
+        <p v-if="!podeUsarItens(o)" class="mt-2 text-xs text-texto-secundario">
+          Este orçamento usa produtos de um módulo indisponível para a empresa. O histórico continua
+          disponível para consulta.
+        </p>
+
         <ul v-if="o.avisosEstoque?.length" class="mt-2 space-y-1">
           <li
             v-for="a in o.avisosEstoque"
@@ -691,10 +674,6 @@ watch(
           </li>
         </ul>
       </div>
-
-      <p v-if="vigente && !ecolume" class="text-xs text-texto-secundario">
-        No Fechado, o último orçamento montado vira o final (WhatsApp opcional) e baixa o estoque.
-      </p>
     </CardContent>
   </Card>
 
@@ -721,7 +700,7 @@ watch(
         :key="idx"
         class="space-y-3 rounded-md border border-borda/60 p-3"
       >
-        <div v-if="ecolume && linha.modo !== 'CATALOGO'" class="flex items-center gap-2">
+        <div v-if="linha.modo !== 'CATALOGO'" class="flex items-center gap-2">
           <Badge variante="contorno">
             {{ linha.modo === 'NOVO' ? 'Item novo' : 'Item avulso' }}
           </Badge>
@@ -729,7 +708,7 @@ watch(
 
         <div class="grid gap-3 sm:grid-cols-12">
           <div v-if="linha.modo === 'CATALOGO'" class="sm:col-span-5 space-y-1">
-            <Label>{{ ecolume ? 'Produto / busca' : 'Produto' }}</Label>
+            <Label>{{ 'Produto / busca' }}</Label>
             <Select
               :model-value="linha.produtoId"
               :opcoes="opcoesProduto"
@@ -741,144 +720,14 @@ watch(
             class="space-y-1"
             :class="linha.modo === 'CATALOGO' ? 'sm:col-span-5' : 'sm:col-span-10'"
           >
-            <Label>{{ ecolume ? 'Descrição comercial' : 'Nome' }}</Label>
-            <Input v-model="linha.nome" :disabled="!ecolume && !!linha.produtoId" />
+            <Label>{{ 'Descrição comercial' }}</Label>
+            <Input v-model="linha.nome" :disabled="false" />
           </div>
           <div class="sm:col-span-2 space-y-1">
             <Label>Qtd</Label>
             <Input v-model.number="linha.quantidade" type="number" min="0.01" step="0.01" />
           </div>
         </div>
-
-        <div
-          v-if="ecolume && linha.modo === 'NOVO' && podeVerCustos"
-          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-sm"
-        >
-          <div class="space-y-1 lg:col-span-2">
-            <Label>Fornecedor</Label>
-            <Select
-              :model-value="linha.fornecedorId"
-              :opcoes="opcoesFornecedor"
-              placeholder="Selecione…"
-              @update:model-value="(v) => aoEscolherFornecedor(idx, v)"
-            />
-          </div>
-          <div class="space-y-1">
-            <Label>Custo ref.</Label>
-            <Input
-              :model-value="linha.custoBase ?? ''"
-              type="number"
-              step="0.0001"
-              @update:model-value="
-                (v) => {
-                  linha.custoBase = v === '' ? null : Number(v);
-                  linha.baseCusto = 'INFORMADO';
-                  recalcularLinha(linha);
-                }
-              "
-            />
-          </div>
-          <div class="space-y-1">
-            <Label>IPI%</Label>
-            <Input
-              v-model.number="linha.ipiPercentual"
-              type="number"
-              step="0.01"
-              @change="recalcularLinha(linha)"
-            />
-          </div>
-          <div class="space-y-1">
-            <Label>ST%</Label>
-            <Input
-              v-model.number="linha.stPercentual"
-              type="number"
-              step="0.01"
-              @change="recalcularLinha(linha)"
-            />
-          </div>
-          <div class="space-y-1">
-            <Label>Margem</Label>
-            <Input
-              v-model.number="linha.margem"
-              type="number"
-              step="0.01"
-              @change="recalcularLinha(linha)"
-            />
-          </div>
-        </div>
-
-        <template v-if="ecolume && podeVerCustos && linha.modo === 'CATALOGO'">
-          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-sm">
-            <div class="space-y-1">
-              <Label>Base de custo</Label>
-              <Select
-                :model-value="linha.baseCusto"
-                :opcoes="[
-                  { valor: 'ULTIMO_PRECO', rotulo: 'Último preço' },
-                  { valor: 'CUSTO_MEDIO', rotulo: 'Custo médio' },
-                  { valor: 'INFORMADO', rotulo: 'Informado' },
-                ]"
-                @update:model-value="(v) => aoMudarBase(idx, v as BaseCustoItemOrcamento)"
-              />
-            </div>
-            <div class="space-y-1">
-              <Label>Último</Label>
-              <p class="flex h-10 items-center text-texto-secundario">
-                {{ formatarMoeda(produtoPorId(linha.produtoId)?.ultimoPreco ?? 0) }}
-              </p>
-            </div>
-            <div class="space-y-1">
-              <Label>Médio</Label>
-              <p class="flex h-10 items-center text-texto-secundario">
-                {{ formatarMoeda(produtoPorId(linha.produtoId)?.custoMedio ?? 0) }}
-              </p>
-            </div>
-            <div class="space-y-1">
-              <Label>Custo base</Label>
-              <Input
-                :model-value="linha.custoBase ?? ''"
-                type="number"
-                step="0.0001"
-                @update:model-value="
-                  (v) => {
-                    linha.custoBase = v === '' ? null : Number(v);
-                    linha.baseCusto = 'INFORMADO';
-                    recalcularLinha(linha);
-                  }
-                "
-              />
-            </div>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-3 text-sm">
-            <div class="space-y-1">
-              <Label>IPI%</Label>
-              <Input
-                v-model.number="linha.ipiPercentual"
-                type="number"
-                step="0.01"
-                @change="recalcularLinha(linha)"
-              />
-            </div>
-            <div class="space-y-1">
-              <Label>ST%</Label>
-              <Input
-                v-model.number="linha.stPercentual"
-                type="number"
-                step="0.01"
-                @change="recalcularLinha(linha)"
-              />
-            </div>
-            <div class="space-y-1">
-              <Label>Margem</Label>
-              <Input
-                v-model.number="linha.margem"
-                type="number"
-                step="0.01"
-                @change="recalcularLinha(linha)"
-              />
-            </div>
-          </div>
-        </template>
 
         <div class="grid gap-3 sm:grid-cols-12">
           <div class="sm:col-span-4 space-y-1">
@@ -887,52 +736,248 @@ watch(
               :model-value="linha.precoUnitario"
               mascara="moeda"
               placeholder="0,00"
-              :disabled="ecolume && !podeVerCustos"
-              @update:model-value="
-                (v) =>
-                  ecolume
-                    ? aoEditarPreco(idx, parsearMoeda(String(v)) ?? 0)
-                    : (linha.precoUnitario = parsearMoeda(String(v)) ?? 0)
-              "
+              :disabled="!podeVerCustos"
+              @update:model-value="(v) => aoEditarPreco(idx, parsearMoeda(String(v)) ?? 0)"
             />
-            <p
-              v-if="ecolume && !podeVerCustos && linha.modo === 'AVULSO'"
-              class="text-xs text-alerta"
-            >
-              Preço avulso exige VER_CUSTOS ou limite ECOL-02.
+            <p v-if="!podeVerCustos && linha.modo === 'AVULSO'" class="text-xs text-alerta">
+              Seu acesso não permite definir o preço de itens avulsos. Solicite ajuda ao responsável
+              comercial.
             </p>
             <p
-              v-if="ecolume && podeVerCustos && linha.precoManual && linha.modo !== 'AVULSO'"
+              v-if="podeVerCustos && linha.precoManual && linha.modo !== 'AVULSO'"
               class="text-xs text-texto-secundario"
             >
-              Margem efetiva {{ margemEfetivaLinha(linha)?.toFixed(4) ?? '—' }}
+              Preço manual · multiplicador efetivo
+              {{ margemEfetivaLinha(linha)?.toFixed(4) ?? '—' }}
             </p>
           </div>
           <div class="sm:col-span-2 flex items-end text-sm font-medium text-texto">
             {{ formatarMoeda(linha.quantidade * linha.precoUnitario) }}
           </div>
         </div>
+
+        <div
+          v-if="podeVerCustos && (linha.modo === 'CATALOGO' || linha.modo === 'NOVO')"
+          class="overflow-hidden rounded-md border border-borda/70"
+        >
+          <button
+            type="button"
+            class="flex w-full items-center justify-between gap-2 bg-marfim/40 px-3 py-2.5 text-left transition-colors hover:bg-marfim"
+            :aria-expanded="linha.precificacaoAberta"
+            @click="linha.precificacaoAberta = !linha.precificacaoAberta"
+          >
+            <span class="min-w-0">
+              <span class="block text-xs font-semibold uppercase tracking-wide text-texto">
+                Precificação
+              </span>
+              <span class="mt-0.5 block text-[11px] text-texto-secundario">
+                {{
+                  linha.precificacaoAberta
+                    ? 'Custo, IPI, ST e multiplicador'
+                    : 'Opcional — abra para calcular pelo custo; ou informe só o preço unitário acima'
+                }}
+              </span>
+            </span>
+            <ChevronDown
+              class="size-4 shrink-0 text-texto-secundario transition-transform"
+              :class="linha.precificacaoAberta ? 'rotate-180' : ''"
+            />
+          </button>
+
+          <div v-if="linha.precificacaoAberta" class="space-y-3 border-t border-borda/70 bg-branco p-3">
+            <p class="text-xs text-texto-secundario">
+              Preço = custo × (1+
+              <AjudaTermo termo="ipi">IPI%</AjudaTermo>
+              ) × (1+
+              <AjudaTermo termo="st">ST%</AjudaTermo>
+              ) ×
+              <AjudaTermo termo="margem">multiplicador de preço</AjudaTermo>
+            </p>
+
+            <div v-if="linha.modo === 'NOVO'" class="grid gap-3 sm:grid-cols-2 text-sm">
+              <div class="space-y-1 sm:col-span-2">
+                <Label>Fornecedor</Label>
+                <Select
+                  :model-value="linha.fornecedorId"
+                  :opcoes="opcoesFornecedor"
+                  placeholder="Selecione… (preenche ST%)"
+                  @update:model-value="(v) => aoEscolherFornecedor(idx, v)"
+                />
+              </div>
+            </div>
+
+            <div v-if="linha.modo === 'CATALOGO'" class="grid gap-3 sm:grid-cols-2 text-sm">
+              <div class="space-y-1">
+                <Label class="inline-flex items-center gap-1">
+                  De onde vem o custo
+                  <AjudaTermo termo="custo_base" />
+                </Label>
+                <Select
+                  :model-value="linha.baseCusto"
+                  :opcoes="opcoesBaseCusto(linha.produtoId)"
+                  @update:model-value="(v) => aoMudarBase(idx, v as BaseCustoItemOrcamento)"
+                />
+                <p
+                  v-if="opcoesBaseCusto(linha.produtoId).length === 1"
+                  class="text-xs text-texto-secundario"
+                >
+                  Sem último preço nem custo médio neste produto — informe o custo.
+                </p>
+              </div>
+              <div class="space-y-1">
+                <Label class="inline-flex items-center gap-1">
+                  Custo (R$)
+                  <AjudaTermo termo="custo_base" />
+                </Label>
+                <Input
+                  :model-value="linha.custoBase ?? ''"
+                  type="number"
+                  step="0.0001"
+                  placeholder="0,00"
+                  :disabled="linha.baseCusto !== 'INFORMADO'"
+                  @update:model-value="
+                    (v) => {
+                      linha.custoBase = v === '' ? null : Number(v);
+                      linha.baseCusto = 'INFORMADO';
+                      linha.precoManual = false;
+                      recalcularLinha(linha);
+                    }
+                  "
+                />
+              </div>
+            </div>
+            <div v-else class="grid gap-3 sm:grid-cols-2 text-sm">
+              <div class="space-y-1 sm:col-span-2">
+                <Label class="inline-flex items-center gap-1">
+                  Custo (R$)
+                  <AjudaTermo termo="custo_base" />
+                </Label>
+                <Input
+                  :model-value="linha.custoBase ?? ''"
+                  type="number"
+                  step="0.0001"
+                  placeholder="0,00"
+                  @update:model-value="
+                    (v) => {
+                      linha.custoBase = v === '' ? null : Number(v);
+                      linha.baseCusto = 'INFORMADO';
+                      linha.precoManual = false;
+                      recalcularLinha(linha);
+                    }
+                  "
+                />
+              </div>
+            </div>
+
+            <div class="grid gap-3 sm:grid-cols-3 text-sm">
+              <div class="space-y-1">
+                <Label class="inline-flex items-center gap-1">
+                  IPI%
+                  <AjudaTermo termo="ipi" />
+                </Label>
+                <Input
+                  :model-value="linha.ipiPercentual"
+                  type="number"
+                  step="0.01"
+                  @update:model-value="
+                    (v) => {
+                      linha.ipiPercentual = v === '' ? 0 : Number(v);
+                      linha.precoManual = false;
+                      recalcularLinha(linha);
+                    }
+                  "
+                />
+              </div>
+              <div class="space-y-1">
+                <Label class="inline-flex items-center gap-1">
+                  ST%
+                  <AjudaTermo termo="st" />
+                </Label>
+                <Input
+                  :model-value="linha.stPercentual"
+                  type="number"
+                  step="0.01"
+                  @update:model-value="
+                    (v) => {
+                      linha.stPercentual = v === '' ? 0 : Number(v);
+                      linha.precoManual = false;
+                      recalcularLinha(linha);
+                    }
+                  "
+                />
+              </div>
+              <div class="space-y-1">
+                <Label class="inline-flex items-center gap-1">
+                  Multiplicador de preço
+                  <AjudaTermo termo="margem" />
+                </Label>
+                <Input
+                  :model-value="linha.margem ?? ''"
+                  type="number"
+                  step="0.01"
+                  placeholder="ex.: 1,6"
+                  @update:model-value="
+                    (v) => {
+                      linha.margem = v === '' ? null : Number(v);
+                      linha.precoManual = false;
+                      recalcularLinha(linha);
+                    }
+                  "
+                />
+              </div>
+            </div>
+
+            <p
+              v-if="pendenciasPrecificacao(linha).length"
+              class="flex items-start gap-1.5 text-xs text-alerta"
+            >
+              <AlertTriangle class="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                Informe
+                <strong>{{ pendenciasPrecificacao(linha).join(' e ') }}</strong>
+                para IPI/ST entrarem no preço. Sem isso, o preço unitário não é calculado.
+              </span>
+            </p>
+            <p
+              v-else-if="!linha.precoManual && precoPelaFormula(linha) != null"
+              class="text-xs text-texto-secundario"
+            >
+              Preço calculado: {{ formatarMoeda(precoPelaFormula(linha)!) }}
+              <template v-if="linha.stPercentual || linha.ipiPercentual">
+                · com
+                <template v-if="linha.ipiPercentual">IPI {{ linha.ipiPercentual }}%</template>
+                <template v-if="linha.ipiPercentual && linha.stPercentual"> e </template>
+                <template v-if="linha.stPercentual">ST {{ linha.stPercentual }}%</template>
+              </template>
+            </p>
+          </div>
+        </div>
       </div>
 
       <div class="flex flex-wrap gap-2">
-        <Button variante="contorno" tamanho="sm" @click="adicionarLinha">
+        <Button
+          v-if="auth.temModulo('estoque')"
+          variante="contorno"
+          tamanho="sm"
+          @click="adicionarLinha"
+        >
           <Plus class="size-4" /> Item
         </Button>
         <Button
-          v-if="ecolume && podeVerCustos"
+          v-if="podeVerCustos && auth.temModulo('estoque')"
           variante="contorno"
           tamanho="sm"
           @click="adicionarItemNovo"
         >
           <Plus class="size-4" /> Item novo
         </Button>
-        <Button v-if="ecolume" variante="contorno" tamanho="sm" @click="adicionarItemAvulso">
+        <Button variante="contorno" tamanho="sm" @click="adicionarItemAvulso">
           <Plus class="size-4" /> Item avulso
         </Button>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-3">
-        <div v-if="ecolume" class="space-y-1.5">
+        <div class="space-y-1.5">
           <Label>Tipo de desconto</Label>
           <Select
             :model-value="descontoTipo"
@@ -953,14 +998,13 @@ watch(
             min="0"
             max="100"
             step="0.01"
-            :disabled="ecolume && !podeVerCustos"
-          />
-          <Input
+            :disabled="!podeVerCustos"
+          /><Input
             v-else
             :model-value="descontoValor"
             mascara="moeda"
             placeholder="0,00"
-            :disabled="ecolume && !podeVerCustos"
+            :disabled="!podeVerCustos"
             @update:model-value="(v) => (descontoValor = parsearMoeda(String(v)) ?? 0)"
           />
         </div>
@@ -992,17 +1036,14 @@ watch(
   >
     <div v-if="orcamentoDetalhes" class="space-y-4">
       <p class="text-sm text-texto-secundario">
-        {{ codigoPedido }} · {{ rotuloStatus(orcamentoDetalhes.status) }}
-        <template v-if="!ecolume"> · v{{ orcamentoDetalhes.versao }}</template>
+        {{ codigoPedido }} · {{ rotuloStatusOrcamento(orcamentoDetalhes.status) }}
+
         <template v-if="orcamentoDetalhes.vigente"> · vigente</template>
         <template v-if="orcamentoDetalhes.enviadoEm">
           · Enviado {{ formatarDataHora(orcamentoDetalhes.enviadoEm) }}
         </template>
       </p>
-      <p
-        v-if="orcamentoDetalhes.orcamentoOrigem?.numero"
-        class="text-sm text-texto-secundario"
-      >
+      <p v-if="orcamentoDetalhes.orcamentoOrigem?.numero" class="text-sm text-texto-secundario">
         Baseado em {{ orcamentoDetalhes.orcamentoOrigem.numero }}
       </p>
 
@@ -1074,7 +1115,8 @@ watch(
       </p>
       <div class="space-y-1.5">
         <Label obrigatorio>Mensagem</Label>
-        <Textarea v-model="textoEnvio" :rows="5" />
+        <Textarea v-model="textoEnvio" :rows="5" :invalido="!!errosEnvio.texto" />
+        <MensagemErro :mensagem="errosEnvio.texto" />
       </div>
       <div class="flex justify-end gap-2">
         <Button variante="secundario" @click="modalEnvio = false">Cancelar</Button>

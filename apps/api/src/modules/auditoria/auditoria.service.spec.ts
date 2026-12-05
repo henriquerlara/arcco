@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { PersonalizacaoComercial, TipoAuditoria } from '@arcco/contratos';
+import { TipoAuditoria } from '@arcco/contratos';
 import { AppError } from '../../common/erros/erros';
 import { AuditoriaService } from './auditoria.service';
-
 function montar(configuracoes: unknown) {
   const gravados: Array<Record<string, unknown>> = [];
   const platform = {
@@ -27,7 +26,6 @@ function montar(configuracoes: unknown) {
   };
   return { servico, gravados, tx };
 }
-
 const entrada = {
   empresaId: 'emp-a',
   usuarioId: 'usr-1',
@@ -37,10 +35,9 @@ const entrada = {
   anterior: { precoVenda: 10, senha: 'Arcco@123', acesso: { token: 'segredo' } },
   posterior: { precoVenda: 12 },
 };
-
 describe('auditoria', () => {
   it('grava empresa, usuário, operação, entidade e o antes/depois sem segredo', async () => {
-    const { servico, gravados, tx } = montar({ personalizacaoComercial: PersonalizacaoComercial.ECOLUME });
+    const { servico, gravados, tx } = montar({});
     await servico.registrar(tx as never, entrada);
     expect(gravados).toHaveLength(1);
     expect(gravados[0]).toMatchObject({
@@ -55,21 +52,18 @@ describe('auditoria', () => {
     expect(JSON.stringify(gravados[0])).not.toContain('Arcco@123');
     expect(JSON.stringify(gravados[0])).not.toContain('segredo');
   });
-
-  it('empresa sem a flag não gera registro', async () => {
+  it('auditoria registra alterações em qualquer empresa', async () => {
     const { servico, gravados, tx } = montar({ onboardingConcluido: true });
     await servico.registrar(tx as never, entrada);
-    expect(gravados).toHaveLength(0);
+    expect(gravados).toHaveLength(1);
   });
-
   it('tipo desconhecido não grava e impede o sucesso', async () => {
-    const { servico, gravados, tx } = montar({ personalizacaoComercial: PersonalizacaoComercial.ECOLUME });
+    const { servico, gravados, tx } = montar({});
     await expect(
       servico.registrar(tx as never, { ...entrada, tipo: 'OUTRO' as TipoAuditoria }),
     ).rejects.toBeInstanceOf(AppError);
     expect(gravados).toHaveLength(0);
   });
-
   it('recusa alteração e exclusão para qualquer chamador', () => {
     const { servico } = montar({});
     expect(() => servico.alterar()).toThrow(AppError);

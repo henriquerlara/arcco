@@ -2,15 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   compactarTextoPdf,
   extrairTextoPdf,
-  renderizarPdfEcolume,
-  renderizarPdfLegado,
+  renderizarPdfComercial,
   type DadosPdfOrcamento,
 } from './pdf-orcamento';
 
 function base(parcial: Partial<DadosPdfOrcamento['orcamento']> = {}): DadosPdfOrcamento {
   return {
     empresa: {
-      nome: 'Ecolume Iluminação',
+      nome: 'Comercial Iluminação',
       telefone: '1933334444',
       endereco: 'Rua A, 10, Campinas/SP',
       cnpj: '11222333000181',
@@ -51,9 +50,9 @@ function texto(buf: Buffer) {
   return compactarTextoPdf(extrairTextoPdf(buf));
 }
 
-describe('ECOL-14 PDF comercial', () => {
+describe('PDF comercial', () => {
   it('inclui campos comerciais e valores persistidos sem SKU/custo/IPI', async () => {
-    const buf = await renderizarPdfEcolume(base());
+    const buf = await renderizarPdfComercial(base());
     expect(buf.subarray(0, 4).toString('utf8')).toBe('%PDF');
     const t = texto(buf);
 
@@ -79,7 +78,7 @@ describe('ECOL-14 PDF comercial', () => {
   }, 15_000);
 
   it('mostra desconto de linha quando persistido', async () => {
-    const buf = await renderizarPdfEcolume(
+    const buf = await renderizarPdfComercial(
       base({
         itens: [
           {
@@ -102,15 +101,15 @@ describe('ECOL-14 PDF comercial', () => {
     expect(t).toContain('Desc.linha');
   }, 15_000);
 
-  it('legado ainda pode imprimir SKU', async () => {
-    const buf = await renderizarPdfLegado(base());
+  it('o PDF padrão não expõe SKU nem versão interna', async () => {
+    const buf = await renderizarPdfComercial(base());
     const t = texto(buf);
-    expect(t).toContain('SKU-INTERNO-PROIBIDO');
-    expect(t).toContain('versão');
+    expect(t).not.toContain('SKU-INTERNO-PROIBIDO');
+    expect(t).not.toContain('versão');
   }, 15_000);
 
   it('não recalcula: usa total/preço informados mesmo com números “estranhos”', async () => {
-    const buf = await renderizarPdfEcolume(
+    const buf = await renderizarPdfComercial(
       base({
         itens: [
           {

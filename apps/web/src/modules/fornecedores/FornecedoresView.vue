@@ -19,14 +19,19 @@ import type { Fornecedor } from '@/types';
 import { servicoFornecedores } from '@/services/fornecedores';
 import { aplicarMascara } from '@/composables/formatadores';
 import { useNotificacao } from '@/composables/useNotificacao';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
-
-const props = withDefaults(defineProps<{ embutido?: boolean }>(), { embutido: false });
-
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
+const props = withDefaults(
+  defineProps<{
+    embutido?: boolean;
+  }>(),
+  { embutido: false },
+);
 const queryClient = useQueryClient();
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
-
 const podeEditar = computed(() =>
   auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR),
 );
@@ -34,19 +39,17 @@ const podeExcluir = computed(() =>
   auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR),
 );
 const podeVerSt = computed(() => auth.temPermissaoComercial(PermissaoComercial.VER_CUSTOS));
-
 const busca = ref('');
 const formAberto = ref(false);
 const salvando = ref(false);
 const excluindo = ref(false);
 const editando = ref<Fornecedor | null>(null);
-
 const { data, isLoading, isError, error, refetch } = useQuery({
   queryKey: computed(() => ['fornecedores', busca.value.trim()]),
   queryFn: () => servicoFornecedores.listar(busca.value.trim() || undefined),
 });
 const linhas = computed(() => data.value ?? []);
-
+const erros = criarErrosFormulario();
 const form = reactive({
   nome: '',
   nomeCurto: '',
@@ -58,9 +61,9 @@ const form = reactive({
   observacoes: '',
   ativo: true,
 });
-
 function abrirNovo() {
   editando.value = null;
+  limparErros(erros);
   Object.assign(form, {
     nome: '',
     nomeCurto: '',
@@ -74,9 +77,9 @@ function abrirNovo() {
   });
   formAberto.value = true;
 }
-
 function abrirEdicao(f: Fornecedor) {
   editando.value = f;
+  limparErros(erros);
   Object.assign(form, {
     nome: f.nome,
     nomeCurto: f.nomeCurto ?? '',
@@ -90,15 +93,25 @@ function abrirEdicao(f: Fornecedor) {
   });
   formAberto.value = true;
 }
-
 function formatarCnpj(valor: string): string {
   return aplicarMascara('cnpj', valor);
 }
-
+function validar(): boolean {
+  limparErros(erros);
+  if (form.nome.trim().length < 2) erros.nome = 'Informe o nome ou a razão social';
+  if (form.cnpj.replace(/\D/g, '').length < 14) erros.cnpj = 'Informe um CNPJ válido';
+  if (podeVerSt.value || !editando.value) {
+    const st = Number(form.aliquotaSt);
+    if (form.aliquotaSt === null || (form.aliquotaSt as unknown) === '' || Number.isNaN(st)) {
+      erros.aliquotaSt = 'Informe a ST % (zero é permitido)';
+    } else if (st < 0 || st > 100) {
+      erros.aliquotaSt = 'ST % inválida (0 a 100)';
+    }
+  }
+  return !temErros(erros);
+}
 async function salvar() {
-  if (form.nome.trim().length < 2) return;
-  if (form.cnpj.replace(/\D/g, '').length < 14) return;
-  if (podeVerSt.value && (form.aliquotaSt < 0 || form.aliquotaSt > 100)) return;
+  if (!validar()) return;
   salvando.value = true;
   try {
     const payload = {
@@ -128,7 +141,6 @@ async function salvar() {
     salvando.value = false;
   }
 }
-
 async function excluir(f: Fornecedor) {
   if (!podeExcluir.value) return;
   if (!confirm(`Excluir o fornecedor ${f.nome}?`)) return;
@@ -150,10 +162,12 @@ async function excluir(f: Fornecedor) {
     <CabecalhoPagina
       v-if="!props.embutido"
       titulo="Fornecedores"
-      descricao="Cadastro com CNPJ e ST% para compras e XML futuros."
+      descricao="Dados dos fornecedores para compras e importação de notas de entrada."
     >
       <template #acoes>
-        <Button v-if="podeEditar" @click="abrirNovo"><Plus class="size-4" /> Novo fornecedor</Button>
+        <Button v-if="podeEditar" @click="abrirNovo"
+          ><Plus class="size-4" /> Novo fornecedor</Button
+        >
       </template>
     </CabecalhoPagina>
     <div v-else class="flex justify-end">
@@ -190,7 +204,10 @@ async function excluir(f: Fornecedor) {
             <p v-if="podeVerSt && f.aliquotaSt != null" class="mt-1 text-xs text-texto-secundario">
               ST {{ f.aliquotaSt }}%
             </p>
-            <p v-if="f.contatoNome || f.telefone || f.email" class="mt-1 text-xs text-texto-secundario">
+            <p
+              v-if="f.contatoNome || f.telefone || f.email"
+              class="mt-1 text-xs text-texto-secundario"
+            >
               {{ [f.contatoNome, f.telefone, f.email].filter(Boolean).join(' · ') }}
             </p>
           </div>
@@ -221,7 +238,8 @@ async function excluir(f: Fornecedor) {
       <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="salvar">
         <div class="space-y-1.5 sm:col-span-2">
           <Label obrigatorio>Nome / razão social</Label>
-          <Input v-model="form.nome" />
+          <Input v-model="form.nome" :invalido="!!erros.nome" />
+          <MensagemErro :mensagem="erros.nome" />
         </div>
         <div class="space-y-1.5">
           <Label>Nome curto</Label>
@@ -229,12 +247,30 @@ async function excluir(f: Fornecedor) {
         </div>
         <div class="space-y-1.5">
           <Label obrigatorio>CNPJ</Label>
-          <Input v-model="form.cnpj" mascara="cnpj" placeholder="00.000.000/0000-00" />
+          <Input
+            v-model="form.cnpj"
+            mascara="cnpj"
+            placeholder="00.000.000/0000-00"
+            :invalido="!!erros.cnpj"
+          />
+          <MensagemErro :mensagem="erros.cnpj" />
         </div>
         <div v-if="podeVerSt || !editando" class="space-y-1.5">
-          <Label obrigatorio>ST %</Label>
-          <Input v-model.number="form.aliquotaSt" type="number" min="0" max="100" step="0.0001" />
-          <p class="text-xs text-texto-secundario">Obrigatório; zero permitido. Não altera preço de venda.</p>
+          <Label obrigatorio class="inline-flex items-center gap-1">
+            ST % <AjudaTermo termo="st_fornecedor" />
+          </Label>
+          <Input
+            v-model.number="form.aliquotaSt"
+            type="number"
+            min="0"
+            max="100"
+            step="0.0001"
+            :invalido="!!erros.aliquotaSt"
+          />
+          <MensagemErro :mensagem="erros.aliquotaSt" />
+          <p class="text-xs text-texto-secundario">
+            Obrigatório; zero permitido. Não altera preço de venda.
+          </p>
         </div>
         <div class="space-y-1.5">
           <Label>Contato</Label>

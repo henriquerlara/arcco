@@ -11,7 +11,6 @@ import {
   PrioridadeOportunidade,
   StatusPedido,
   TipoAtividade,
-  TipoChecklistPedido,
   TipoContato,
   TipoParceiro,
 } from '@arcco/contratos';
@@ -27,27 +26,19 @@ import { OrcamentosService } from '../orcamentos/orcamentos.service';
 import { PedidosService } from '../pedidos/pedidos.service';
 import { AppError } from '../../common/erros/erros';
 import { AtividadesService } from './atividades.service';
-
 const ATIVO =
-  process.env.ECOL_ENTREGA === '1' ||
-  process.env.ECOL_KANBAN === '1' ||
-  process.env.ECOL_CONV === '1';
-
+  process.env.TESTE_ENTREGA === '1' ||
+  process.env.TESTE_KANBAN === '1' ||
+  process.env.TESTE_CONV === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
-describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
+describe.skipIf(!ATIVO)('Agenda e entregas', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const campos = new CamposPersonalizadosService(operacional as never);
-  const contatos = new ContatosService(
-    operacional as never,
-    platform as never,
-    campos,
-    permissoes,
-  );
+  const contatos = new ContatosService(operacional as never, platform as never, campos, permissoes);
   const eventos = new EventosService(operacional as never);
   const produtos = new ProdutosService(operacional as never, auditoria, permissoes);
   const negocios = new OportunidadesService(
@@ -69,48 +60,63 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
   );
   const pedidos = new PedidosService(operacional as never, permissoes, produtos, auditoria);
   const atividades = new AtividadesService(operacional as never, eventos, permissoes);
-
-  let ecolumeId = '';
-  let padraoId = '';
+  let empresaPrincipalId = '';
+  let empresaSecundariaId = '';
   let usuarioId = '';
   let clienteId = '';
   let parceiroId = '';
   let ator = { id: '', perfil: PerfilUsuario.PROPRIETARIO };
-
   beforeAll(async () => {
-    const ecolume = await platform.empresa.create({
+    const comercial = await platform.empresa.create({
       data: {
         nome: `ENT20 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const padrao = await platform.empresa.create({
       data: {
         nome: `ENT20P ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, padrao.id);
-    ecolumeId = ecolume.id;
-    padraoId = padrao.id;
-
+    empresas.push(comercial.id, padrao.id);
+    empresaPrincipalId = comercial.id;
+    empresaSecundariaId = padrao.id;
     const user = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: `User ${sufixo}`,
         email: `ent20-${sufixo}@teste.local`,
         senhaHash: 'x',
         perfil: PerfilUsuario.PROPRIETARIO,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     usuarioId = user.id;
     ator = { id: usuarioId, perfil: PerfilUsuario.PROPRIETARIO };
-
-    for (const empresaId of [ecolumeId, padraoId]) {
+    for (const empresaId of [empresaPrincipalId, empresaSecundariaId]) {
       const existe = await operacional.etapaFunil.findFirst({
         where: { empresaId, chaveSistema: 'NOVO_CONTATO' },
       });
@@ -127,8 +133,7 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
         });
       }
     }
-
-    const cli = await contatos.criar(ecolumeId, {
+    const cli = await contatos.criar(empresaPrincipalId, {
       nome: `Cliente ${sufixo}`,
       telefone: '11988880001',
       natureza: NaturezaPessoa.PF,
@@ -142,7 +147,7 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       dadosPersonalizados: {},
     });
     clienteId = cli.id as string;
-    const par = await contatos.criar(ecolumeId, {
+    const par = await contatos.criar(empresaPrincipalId, {
       nome: `Parceiro ${sufixo}`,
       telefone: '11988880002',
       natureza: NaturezaPessoa.PF,
@@ -153,38 +158,54 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       dadosPersonalizados: {},
     });
     parceiroId = par.id as string;
-  }, 60_000);
-
+  }, 60000);
   afterAll(async () => {
     for (const empresaId of empresas) {
-      await operacional.historicoFasePedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.checklistItemPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
+      await operacional.historicoFasePedido
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
+      await operacional.checklistItemPedido
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
       await operacional.atividade.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.pagamentoPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.comissaoPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.itemSeparacaoPedido.deleteMany({ where: { pedido: { empresaId } } }).catch(() => undefined);
-      await operacional.itemCompraPedido.deleteMany({ where: { pedido: { empresaId } } }).catch(() => undefined);
-      await operacional.itemPedido.deleteMany({ where: { pedido: { empresaId } } }).catch(() => undefined);
+      await operacional.itemSeparacaoPedido
+        .deleteMany({ where: { pedido: { empresaId } } })
+        .catch(() => undefined);
+      await operacional.itemCompraPedido
+        .deleteMany({ where: { pedido: { empresaId } } })
+        .catch(() => undefined);
+      await operacional.itemPedido
+        .deleteMany({ where: { pedido: { empresaId } } })
+        .catch(() => undefined);
       await operacional.pedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.itemOrcamento.deleteMany({ where: { orcamento: { empresaId } } }).catch(() => undefined);
+      await operacional.itemOrcamento
+        .deleteMany({ where: { orcamento: { empresaId } } })
+        .catch(() => undefined);
       await operacional.orcamento.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.historicoEtapaOportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.eventoOportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
+      await operacional.historicoEtapaOportunidade
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
+      await operacional.eventoOportunidade
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
       await operacional.oportunidade.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.produto.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.contato.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.etapaFunil.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.movimentacaoEstoque.deleteMany({ where: { empresaId } }).catch(() => undefined);
+      await operacional.movimentacaoEstoque
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
       await platform.usuario.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await platform.empresa.delete({ where: { id: empresaId } }).catch(() => undefined);
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 60_000);
-
+  }, 60000);
   async function pedidoBasico(opts?: { comObra?: boolean }) {
     const neg = await negocios.criar(
-      ecolumeId,
+      empresaPrincipalId,
       {
         contatoId: clienteId,
         origemNegocio: OrigemNegocio.VIA_PARCEIRO,
@@ -205,20 +226,26 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       },
       { usuarioId },
     );
-    const orc = await orcamentos.criar(ecolumeId, usuarioId, {
+    const orc = await orcamentos.criar(empresaPrincipalId, usuarioId, {
       oportunidadeId: neg.id,
-      itens: [{ nome: 'Perfil LED', quantidade: 2, precoUnitario: 80, unidade: 'un', precoManual: true }],
+      itens: [
+        { nome: 'Perfil LED', quantidade: 2, precoUnitario: 80, unidade: 'un', precoManual: true },
+      ],
     });
     const ped = await pedidos.converter(
-      ecolumeId,
+      empresaPrincipalId,
       { orcamentoId: orc.id, modeloPagamento: ModeloPagamentoPedido.PIX_AVISTA },
       ator,
     );
-    await pedidos.moverKanban(ecolumeId, ped.id, { faseKanban: FaseKanbanPedido.PRONTO_ENTREGA }, ator);
+    await pedidos.moverKanban(
+      empresaPrincipalId,
+      ped.id,
+      { faseKanban: FaseKanbanPedido.PRONTO_ENTREGA },
+      ator,
+    );
     return { neg, orc, ped };
   }
-
-  it('1+2: cinco tipos ecolume e vínculos', async () => {
+  it('1+2: cinco tipos comercial e vínculos', async () => {
     const { neg, ped } = await pedidoBasico();
     for (const tipo of [
       TipoAtividade.VISITA,
@@ -226,7 +253,7 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       TipoAtividade.FOLLOW_UP,
       TipoAtividade.TAREFA,
     ]) {
-      const a = await atividades.criar(ecolumeId, usuarioId, {
+      const a = await atividades.criar(empresaPrincipalId, usuarioId, {
         tipo,
         titulo: `${tipo} ${sufixo}`,
         vencimento: new Date(),
@@ -235,7 +262,7 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       });
       expect(a.tipo).toBe(tipo);
     }
-    const ent = await atividades.criar(ecolumeId, usuarioId, {
+    const ent = await atividades.criar(empresaPrincipalId, usuarioId, {
       tipo: TipoAtividade.ENTREGA,
       titulo: `Entrega ${sufixo}`,
       vencimento: new Date(),
@@ -247,9 +274,8 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       entregaUf: 'SP',
     });
     expect(ent.pedidoId).toBe(ped.id);
-
     await expect(
-      atividades.criar(padraoId, usuarioId, {
+      atividades.criar(empresaSecundariaId, usuarioId, {
         tipo: TipoAtividade.ENTREGA,
         titulo: 'x',
         vencimento: new Date(),
@@ -257,116 +283,105 @@ describe.skipIf(!ATIVO)('ECOL-20 Agenda e entregas', () => {
       }),
     ).rejects.toBeInstanceOf(AppError);
   });
-
   it('3+4+5+6+7: sugestão obra/cliente e itens', async () => {
     const comObra = await pedidoBasico({ comObra: true });
-    const sObra = await atividades.sugerirEntrega(ecolumeId, comObra.ped.id);
+    const sObra = await atividades.sugerirEntrega(empresaPrincipalId, comObra.ped.id);
     expect(sObra.endereco.origem).toBe('OBRA');
     expect(sObra.endereco.logradouro).toBe('Rua da Obra');
     expect(sObra.contatoLocalTelefone).toBeTruthy();
     expect(sObra.itensConferencia.length).toBeGreaterThan(0);
     expect(sObra.itensConferencia[0]!.descricaoComercial).toBeTruthy();
-
     const semObra = await pedidoBasico({ comObra: false });
-    const sCli = await atividades.sugerirEntrega(ecolumeId, semObra.ped.id);
+    const sCli = await atividades.sugerirEntrega(empresaPrincipalId, semObra.ped.id);
     expect(sCli.endereco.origem).toBe('CLIENTE');
     expect(sCli.endereco.logradouro).toBe('Av Paulista');
   });
-
   it('8+9+10+11+12+13+14: parciais, final, checklist, kanban, cancelado, estoque', async () => {
     const { ped } = await pedidoBasico();
-    const movAntes = await operacional.movimentacaoEstoque.count({ where: { empresaId: ecolumeId } });
-
-    const e1 = await atividades.criar(ecolumeId, usuarioId, {
+    const movAntes = await operacional.movimentacaoEstoque.count({
+      where: { empresaId: empresaPrincipalId },
+    });
+    const e1 = await atividades.criar(empresaPrincipalId, usuarioId, {
       tipo: TipoAtividade.ENTREGA,
       titulo: 'Parcial 1',
       vencimento: new Date(),
       pedidoId: ped.id,
     });
-    const e2 = await atividades.criar(ecolumeId, usuarioId, {
+    const e2 = await atividades.criar(empresaPrincipalId, usuarioId, {
       tipo: TipoAtividade.ENTREGA,
       titulo: 'Parcial 2',
-      vencimento: new Date(Date.now() + 86_400_000),
+      vencimento: new Date(Date.now() + 86400000),
       pedidoId: ped.id,
     });
-
-    await atividades.concluirEntrega(ecolumeId, e1.id, { final: false }, usuarioId);
-    let chk = await operacional.checklistItemPedido.findFirst({
-      where: { pedidoId: ped.id, tipo: TipoChecklistPedido.ENTREGUE },
-    });
-    expect(chk?.concluido).toBe(false);
+    await atividades.concluirEntrega(empresaPrincipalId, e1.id, { final: false }, usuarioId);
     let pedDb = await operacional.pedido.findFirstOrThrow({ where: { id: ped.id } });
     expect(pedDb.faseKanban).toBe(FaseKanbanPedido.PRONTO_ENTREGA);
-
-    await atividades.concluirEntrega(ecolumeId, e2.id, { final: false }, usuarioId);
-    chk = await operacional.checklistItemPedido.findFirst({
-      where: { pedidoId: ped.id, tipo: TipoChecklistPedido.ENTREGUE },
-    });
-    expect(chk?.concluido).toBe(false);
-
-    const e3 = await atividades.criar(ecolumeId, usuarioId, {
+    await atividades.concluirEntrega(empresaPrincipalId, e2.id, { final: false }, usuarioId);
+    const e3 = await atividades.criar(empresaPrincipalId, usuarioId, {
       tipo: TipoAtividade.ENTREGA,
       titulo: 'Final',
       vencimento: new Date(),
       pedidoId: ped.id,
     });
-
-    // completa demais itens do checklist antes da final para forçar FINALIZADO
-    const checklist = await operacional.checklistItemPedido.findMany({ where: { pedidoId: ped.id } });
-    for (const item of checklist.filter((c) => c.aplicavel && c.tipo !== TipoChecklistPedido.ENTREGUE)) {
-      await operacional.checklistItemPedido.update({
-        where: { id: item.id },
-        data: { concluido: true, concluidoEm: new Date() },
-      });
-    }
-
-    const fin = await atividades.concluirEntrega(ecolumeId, e3.id, { final: true }, usuarioId);
+    const fin = await atividades.concluirEntrega(
+      empresaPrincipalId,
+      e3.id,
+      { final: true },
+      usuarioId,
+    );
     expect(fin.conclusaoEntrega).toBe(ConclusaoEntrega.FINAL);
-    chk = await operacional.checklistItemPedido.findFirst({
-      where: { pedidoId: ped.id, tipo: TipoChecklistPedido.ENTREGUE },
-    });
-    expect(chk?.concluido).toBe(true);
     pedDb = await operacional.pedido.findFirstOrThrow({ where: { id: ped.id } });
     expect(pedDb.faseKanban).toBe(FaseKanbanPedido.ENTREGUE);
-    expect(pedDb.status).toBe(StatusPedido.FINALIZADO);
-
+    // Finalizado só pelo kanban — entrega final permanece em Entregue
+    expect(pedDb.status).toBe(StatusPedido.CONFIRMADO);
     const hist = await operacional.historicoFasePedido.count({
       where: { pedidoId: ped.id, origem: 'ENTREGA' },
     });
     expect(hist).toBe(1);
-
-    const dup = await atividades.concluirEntrega(ecolumeId, e3.id, { final: true }, usuarioId);
-    expect((dup as { idempotente?: boolean }).idempotente).toBe(true);
+    const dup = await atividades.concluirEntrega(
+      empresaPrincipalId,
+      e3.id,
+      { final: true },
+      usuarioId,
+    );
+    expect(
+      (
+        dup as {
+          idempotente?: boolean;
+        }
+      ).idempotente,
+    ).toBe(true);
     expect(
       await operacional.historicoFasePedido.count({
         where: { pedidoId: ped.id, origem: 'ENTREGA' },
       }),
     ).toBe(1);
-
-    const movDepois = await operacional.movimentacaoEstoque.count({ where: { empresaId: ecolumeId } });
+    const movDepois = await operacional.movimentacaoEstoque.count({
+      where: { empresaId: empresaPrincipalId },
+    });
     expect(movDepois).toBe(movAntes);
-
     const { ped: pedCanc } = await pedidoBasico();
-    const eCanc = await atividades.criar(ecolumeId, usuarioId, {
+    const eCanc = await atividades.criar(empresaPrincipalId, usuarioId, {
       tipo: TipoAtividade.ENTREGA,
       titulo: 'Nao deve concluir',
       vencimento: new Date(),
       pedidoId: pedCanc.id,
     });
     await pedidos.cancelar(
-      ecolumeId,
+      empresaPrincipalId,
       pedCanc.id,
       { motivo: 'Cancelado teste entrega', confirmar: true },
       ator,
     );
     await expect(
-      atividades.concluirEntrega(ecolumeId, eCanc.id, { final: true }, usuarioId),
+      atividades.concluirEntrega(empresaPrincipalId, eCanc.id, { final: true }, usuarioId),
     ).rejects.toBeInstanceOf(AppError);
-  }, 120_000);
-
+  }, 120000);
   it('15: legado e multiempresa', async () => {
-    const lista = await atividades.listar(padraoId, { pagina: 1, porPagina: 10 });
+    const lista = await atividades.listar(empresaSecundariaId, { pagina: 1, porPagina: 10 });
     expect(lista.dados).toBeDefined();
-    await expect(atividades.sugerirEntrega(padraoId, randomUUID())).rejects.toBeInstanceOf(AppError);
+    await expect(
+      atividades.sugerirEntrega(empresaSecundariaId, randomUUID()),
+    ).rejects.toBeInstanceOf(AppError);
   });
 });

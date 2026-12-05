@@ -20,14 +20,11 @@ import { PermissoesService } from '../permissoes/permissoes.service';
 import { ProdutosService } from '../produtos/produtos.service';
 import { OportunidadesService } from '../oportunidades/oportunidades.service';
 import { OrcamentosService } from './orcamentos.service';
-
-const ATIVO = process.env.ECOL_ORCAMENTO === '1' || process.env.ECOL_CONV === '1';
-
+const ATIVO = process.env.TESTE_ORCAMENTO === '1' || process.env.TESTE_CONV === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
 describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
@@ -53,43 +50,69 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
     {} as never,
     auditoria,
   );
-
   let empresaId = '';
   let outraId = '';
-  let dono: { id: string; perfil: string };
-  let donoOutra: { id: string; perfil: string };
-  let vendedorSem: { id: string; perfil: string };
-  let vendedorCom: { id: string; perfil: string };
+  let dono: {
+    id: string;
+    perfil: string;
+  };
+  let donoOutra: {
+    id: string;
+    perfil: string;
+  };
+  let vendedorSem: {
+    id: string;
+    perfil: string;
+  };
+  let vendedorCom: {
+    id: string;
+    perfil: string;
+  };
   let oportunidadeId = '';
-
   const novoOrcamento = (nome = 'Item') =>
     orcamentos.criar(empresaId, dono.id, {
       oportunidadeId,
       descontoValor: 0,
       itens: [{ nome, quantidade: 2, precoUnitario: 10, unidade: 'un' }],
     });
-
   beforeAll(async () => {
     const a = await platform.empresa.create({
       data: {
         nome: `ORCDEL ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const b = await platform.empresa.create({
       data: {
         nome: `ORCDELB ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     empresas.push(a.id, b.id);
     empresaId = a.id;
     outraId = b.id;
-
     const criarUsuario = (emp: string, perfil: PerfilUsuario, rotulo: string) =>
       platform.usuario.create({
         data: {
@@ -98,6 +121,7 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
           email: `orcdel-${rotulo}-${sufixo}@teste.local`,
           senhaHash: 'x',
           perfil,
+          concessoes: { create: { empresaId: emp, chave: 'ABA_NEGOCIOS' } },
         },
       });
     const uDono = await criarUsuario(empresaId, PerfilUsuario.PROPRIETARIO, 'dono');
@@ -115,7 +139,6 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
     vendedorSem = { id: uSem.id, perfil: PerfilUsuario.VENDEDOR };
     vendedorCom = { id: uCom.id, perfil: PerfilUsuario.VENDEDOR };
     donoOutra = { id: uOutra.id, perfil: PerfilUsuario.PROPRIETARIO };
-
     const existe = await operacional.etapaFunil.findFirst({
       where: { empresaId, chaveSistema: ChaveEtapaSistema.NOVO_CONTATO },
     });
@@ -151,11 +174,12 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
       { usuarioId: dono.id },
     );
     oportunidadeId = neg.id as string;
-  }, 120_000);
-
+  }, 120000);
   afterAll(async () => {
     for (const emp of empresas) {
-      await operacional.logAuditoria.deleteMany({ where: { empresaId: emp } }).catch(() => undefined);
+      await operacional.logAuditoria
+        .deleteMany({ where: { empresaId: emp } })
+        .catch(() => undefined);
       await operacional.pedido.deleteMany({ where: { empresaId: emp } });
       await operacional.itemOrcamento.deleteMany({ where: { orcamento: { empresaId: emp } } });
       await operacional.orcamento.deleteMany({ where: { empresaId: emp } });
@@ -165,24 +189,22 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
       await operacional.oportunidade.deleteMany({ where: { empresaId: emp } });
       await operacional.contato.deleteMany({ where: { empresaId: emp } });
       await operacional.etapaFunil.deleteMany({ where: { empresaId: emp } });
-      await platform.concessaoPermissao.deleteMany({ where: { empresaId: emp } }).catch(() => undefined);
+      await platform.concessaoPermissao
+        .deleteMany({ where: { empresaId: emp } })
+        .catch(() => undefined);
       await platform.usuario.deleteMany({ where: { empresaId: emp } });
       await platform.empresa.delete({ where: { id: emp } }).catch(() => undefined);
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 120_000);
-
+  }, 120000);
   it('exclui RASCUNHO, grava auditoria e é idempotente (segunda exclusão → não encontrado)', async () => {
     const orc = await novoOrcamento('Para excluir');
     const itensAntes = await operacional.itemOrcamento.count({ where: { orcamentoId: orc.id } });
     expect(itensAntes).toBe(1);
-
     await expect(orcamentos.excluir(empresaId, orc.id, dono)).resolves.toEqual({ ok: true });
-
     expect(await operacional.orcamento.findUnique({ where: { id: orc.id } })).toBeNull();
     expect(await operacional.itemOrcamento.count({ where: { orcamentoId: orc.id } })).toBe(0);
-
     const log = await operacional.logAuditoria.findFirst({
       where: { empresaId, tipo: 'EXCLUSAO_ORCAMENTO', entidadeId: orc.id },
     });
@@ -196,7 +218,6 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
       oportunidadeId,
     });
     expect(log!.posterior).toBeNull();
-
     await expect(orcamentos.excluir(empresaId, orc.id, dono)).rejects.toMatchObject({
       codigo: 'ORCAMENTO_NAO_ENCONTRADO',
     });
@@ -205,15 +226,13 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
         where: { empresaId, tipo: 'EXCLUSAO_ORCAMENTO', entidadeId: orc.id },
       }),
     ).toBe(1);
-  }, 60_000);
-
+  }, 60000);
   it('bloqueia ENVIADO, CONVERTIDO, SUBSTITUIDO e RECUSADO', async () => {
     const enviado = await novoOrcamento('Enviado');
     await orcamentos.marcarEnviado(empresaId, enviado.id);
     await expect(orcamentos.excluir(empresaId, enviado.id, dono)).rejects.toMatchObject({
       codigo: 'ORCAMENTO_NAO_EXCLUIVEL',
     });
-
     for (const status of [
       StatusOrcamento.CONVERTIDO,
       StatusOrcamento.SUBSTITUIDO,
@@ -228,10 +247,11 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
     }
     expect(await operacional.orcamento.findUnique({ where: { id: enviado.id } })).toBeTruthy();
     expect(
-      await operacional.logAuditoria.count({ where: { empresaId, tipo: 'EXCLUSAO_ORCAMENTO', entidadeId: enviado.id } }),
+      await operacional.logAuditoria.count({
+        where: { empresaId, tipo: 'EXCLUSAO_ORCAMENTO', entidadeId: enviado.id },
+      }),
     ).toBe(0);
-  }, 60_000);
-
+  }, 60000);
   it('bloqueia quando há pedido vinculado', async () => {
     const o = await novoOrcamento('Com pedido');
     await operacional.pedido.create({
@@ -246,19 +266,16 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
       codigo: 'ORCAMENTO_COM_PEDIDO',
     });
     expect(await operacional.orcamento.findUnique({ where: { id: o.id } })).toBeTruthy();
-  }, 60_000);
-
+  }, 60000);
   it('sem EXCLUIR_ORCAMENTO_RASCUNHO → SEM_PERMISSAO; com concessão → exclui', async () => {
     const o = await novoOrcamento('Permissao');
     await expect(orcamentos.excluir(empresaId, o.id, vendedorSem)).rejects.toMatchObject({
       codigo: 'SEM_PERMISSAO',
     });
     expect(await operacional.orcamento.findUnique({ where: { id: o.id } })).toBeTruthy();
-
     await expect(orcamentos.excluir(empresaId, o.id, vendedorCom)).resolves.toEqual({ ok: true });
     expect(await operacional.orcamento.findUnique({ where: { id: o.id } })).toBeNull();
-  }, 60_000);
-
+  }, 60000);
   it('isola empresas: outra empresa não exclui nem vê o orçamento', async () => {
     const o = await novoOrcamento('Isolado');
     await expect(orcamentos.excluir(outraId, o.id, donoOutra)).rejects.toMatchObject({
@@ -266,5 +283,5 @@ describe.skipIf(!ATIVO)('§16.2 exclusão de orçamento rascunho no banco', () =
     });
     expect(await operacional.orcamento.findUnique({ where: { id: o.id } })).toBeTruthy();
     await orcamentos.excluir(empresaId, o.id, dono);
-  }, 60_000);
+  }, 60000);
 });

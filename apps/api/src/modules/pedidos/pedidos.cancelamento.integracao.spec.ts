@@ -27,27 +27,19 @@ import { ProdutosService } from '../produtos/produtos.service';
 import { OportunidadesService } from '../oportunidades/oportunidades.service';
 import { OrcamentosService } from '../orcamentos/orcamentos.service';
 import { PedidosService } from './pedidos.service';
-
 const ATIVO =
-  process.env.ECOL_CANCEL === '1' ||
-  process.env.ECOL_CONV === '1' ||
-  process.env.ECOL_PEDIDO === '1';
-
+  process.env.TESTE_CANCEL === '1' ||
+  process.env.TESTE_CONV === '1' ||
+  process.env.TESTE_PEDIDO === '1';
 const operacional = new PrismaClient();
 const platform = new PlatformClient();
 const sufixo = randomUUID().slice(0, 8);
 const empresas: string[] = [];
-
-describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
+describe.skipIf(!ATIVO)('Cancelamento de pedido', () => {
   const auditoria = new AuditoriaService(platform as never);
   const permissoes = new PermissoesService(platform as never, auditoria);
   const campos = new CamposPersonalizadosService(operacional as never);
-  const contatos = new ContatosService(
-    operacional as never,
-    platform as never,
-    campos,
-    permissoes,
-  );
+  const contatos = new ContatosService(operacional as never, platform as never, campos, permissoes);
   const eventos = new EventosService(operacional as never);
   const produtos = new ProdutosService(operacional as never, auditoria, permissoes);
   const negocios = new OportunidadesService(
@@ -68,60 +60,75 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     {} as never,
   );
   const pedidos = new PedidosService(operacional as never, permissoes, produtos, auditoria);
-
-  let ecolumeId = '';
-  let padraoId = '';
+  let empresaPrincipalId = '';
+  let empresaSecundariaId = '';
   let usuarioId = '';
   let vendedorId = '';
   let clienteId = '';
   let parceiroId = '';
   let ator = { id: '', perfil: PerfilUsuario.PROPRIETARIO };
-
   beforeAll(async () => {
-    const ecolume = await platform.empresa.create({
+    const comercial = await platform.empresa.create({
       data: {
         nome: `CAN18 ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
-        configuracoes: { personalizacaoComercial: 'ECOLUME', onboardingConcluido: true },
+        configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
     const padrao = await platform.empresa.create({
       data: {
         nome: `CAN18P ${sufixo}`,
         segmento: 'OUTRO',
-        databaseName: 'db_empresa_arcco',
         configuracoes: { onboardingConcluido: true },
+        modulos: {
+          core: true,
+          agenda: true,
+          clientes: true,
+          parceiros: true,
+          estoque: true,
+          fiscal: true,
+          whatsapp: true,
+          config_avancada: true,
+        },
       },
     });
-    empresas.push(ecolume.id, padrao.id);
-    ecolumeId = ecolume.id;
-    padraoId = padrao.id;
-
+    empresas.push(comercial.id, padrao.id);
+    empresaPrincipalId = comercial.id;
+    empresaSecundariaId = padrao.id;
     const user = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: `User ${sufixo}`,
         email: `can18-${sufixo}@teste.local`,
         senhaHash: 'x',
         perfil: PerfilUsuario.PROPRIETARIO,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     usuarioId = user.id;
     ator = { id: usuarioId, perfil: PerfilUsuario.PROPRIETARIO };
-
     const vend = await platform.usuario.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         nome: `Vend ${sufixo}`,
         email: `can18v-${sufixo}@teste.local`,
         senhaHash: 'x',
         perfil: PerfilUsuario.VENDEDOR,
+        concessoes: { create: { empresaId: empresaPrincipalId, chave: 'ABA_NEGOCIOS' } },
       },
     });
     vendedorId = vend.id;
-
-    for (const empresaId of [ecolumeId, padraoId]) {
+    for (const empresaId of [empresaPrincipalId, empresaSecundariaId]) {
       const existe = await operacional.etapaFunil.findFirst({
         where: { empresaId, chaveSistema: ChaveEtapaSistema.NOVO_CONTATO },
       });
@@ -138,9 +145,8 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
         });
       }
     }
-
     clienteId = (
-      await contatos.criar(ecolumeId, {
+      await contatos.criar(empresaPrincipalId, {
         nome: `Cliente CAN ${sufixo}`,
         telefone: '11970005001',
         natureza: NaturezaPessoa.PF,
@@ -148,9 +154,8 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
         dadosPersonalizados: {},
       })
     ).id as string;
-
     parceiroId = (
-      await contatos.criar(ecolumeId, {
+      await contatos.criar(empresaPrincipalId, {
         nome: `Parceiro CAN ${sufixo}`,
         telefone: '11970005002',
         natureza: NaturezaPessoa.PF,
@@ -160,11 +165,12 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
         dadosPersonalizados: {},
       })
     ).id as string;
-  }, 90_000);
-
+  }, 90000);
   afterAll(async () => {
     for (const empresaId of empresas) {
-      await operacional.checklistItemPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
+      await operacional.checklistItemPedido
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
       await operacional.pagamentoPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.comissaoPedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.itemSeparacaoPedido
@@ -174,10 +180,16 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
         .deleteMany({ where: { pedido: { empresaId } } })
         .catch(() => undefined);
       await operacional.notaFiscal.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.movimentacaoEstoque.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.itemPedido.deleteMany({ where: { pedido: { empresaId } } }).catch(() => undefined);
+      await operacional.movimentacaoEstoque
+        .deleteMany({ where: { empresaId } })
+        .catch(() => undefined);
+      await operacional.itemPedido
+        .deleteMany({ where: { pedido: { empresaId } } })
+        .catch(() => undefined);
       await operacional.pedido.deleteMany({ where: { empresaId } }).catch(() => undefined);
-      await operacional.itemOrcamento.deleteMany({ where: { orcamento: { empresaId } } }).catch(() => undefined);
+      await operacional.itemOrcamento
+        .deleteMany({ where: { orcamento: { empresaId } } })
+        .catch(() => undefined);
       await operacional.orcamento.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.logAuditoria.deleteMany({ where: { empresaId } }).catch(() => undefined);
       await operacional.produto.deleteMany({ where: { empresaId } }).catch(() => undefined);
@@ -190,11 +202,10 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     }
     await operacional.$disconnect();
     await platform.$disconnect();
-  }, 90_000);
-
+  }, 90000);
   async function criarNegocio(rt = 10) {
     return negocios.criar(
-      ecolumeId,
+      empresaPrincipalId,
       {
         contatoId: clienteId,
         titulo: `Neg CAN ${randomUUID().slice(0, 6)}`,
@@ -208,10 +219,9 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
       { usuarioId },
     );
   }
-
   async function criarProduto(nome: string, estoque: number, controla = true) {
     return produtos.criar(
-      ecolumeId,
+      empresaPrincipalId,
       {
         nome,
         unidade: 'un',
@@ -224,17 +234,22 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
       usuarioId,
     );
   }
-
-  async function converterBasico(opts: {
-    estoque?: number;
-    qtd?: number;
-    avulso?: boolean;
-    semControle?: boolean;
-  } = {}) {
+  async function converterBasico(
+    opts: {
+      estoque?: number;
+      qtd?: number;
+      avulso?: boolean;
+      semControle?: boolean;
+    } = {},
+  ) {
     const neg = await criarNegocio(10);
     const itens: Array<Record<string, unknown>> = [];
-    let prod: { id: string; nome: string; custoMedio?: unknown; ultimoPreco?: unknown } | null =
-      null;
+    let prod: {
+      id: string;
+      nome: string;
+      custoMedio?: unknown;
+      ultimoPreco?: unknown;
+    } | null = null;
     if (opts.avulso) {
       itens.push({
         nome: 'Avulso',
@@ -264,12 +279,12 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
         precoManual: true,
       });
     }
-    const orc = await orcamentos.criar(ecolumeId, usuarioId, {
+    const orc = await orcamentos.criar(empresaPrincipalId, usuarioId, {
       oportunidadeId: neg.id as string,
       itens: itens as never,
     });
     const ped = await pedidos.converter(
-      ecolumeId,
+      empresaPrincipalId,
       {
         orcamentoId: orc.id,
         modeloPagamento: ModeloPagamentoPedido.PIX_AVISTA,
@@ -279,7 +294,6 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     );
     return { neg, orc, ped, prod };
   }
-
   it('1+2+3+5+6+7: cancelamento, estorno 4→-6→4, custo intacto, comissão e ORC', async () => {
     const { orc, ped, prod } = await converterBasico({ estoque: 4, qtd: 10 });
     expect(prod).toBeTruthy();
@@ -287,9 +301,8 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     expect(antes.estoqueAtual).toBe(-6);
     const custoMedio = antes.custoMedio;
     const ultimoPreco = antes.ultimoPreco;
-
     const cancelado = await pedidos.cancelar(
-      ecolumeId,
+      empresaPrincipalId,
       ped.id,
       { motivo: 'Cliente desistiu do pedido', confirmar: true },
       ator,
@@ -300,18 +313,15 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     expect(cancelado.comissao?.status).toBe(StatusComissaoPedido.CANCELADA);
     expect(cancelado.pagamentos!.length).toBeGreaterThan(0);
     expect(cancelado.alertaPagamentosRecebidos?.valorRecebido).toBeGreaterThan(0);
-
     const depois = await operacional.produto.findFirstOrThrow({ where: { id: prod!.id } });
     expect(depois.estoqueAtual).toBe(4);
     expect(depois.custoMedio?.toString()).toBe(custoMedio?.toString());
     expect(depois.ultimoPreco?.toString()).toBe(ultimoPreco?.toString());
-
     const orcDepois = await operacional.orcamento.findFirstOrThrow({ where: { id: orc.id } });
     expect(orcDepois.status).toBe(StatusOrcamento.RECUSADO);
-
     const estornos = await operacional.movimentacaoEstoque.findMany({
       where: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         pedidoId: ped.id,
         tipo: TipoMovimentacaoEstoque.ENTRADA,
         motivo: 'ESTORNO_PEDIDO',
@@ -319,24 +329,21 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     });
     expect(estornos).toHaveLength(1);
     expect(estornos[0]!.quantidade).toBe(10);
-
     const logs = await operacional.logAuditoria.findMany({
       where: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         tipo: TipoAuditoria.CANCELAMENTO_PEDIDO,
         entidadeId: ped.id,
       },
     });
     expect(logs.length).toBeGreaterThanOrEqual(1);
-
-    const rec = await produtos.reconciliar(ecolumeId);
+    const rec = await produtos.reconciliar(empresaPrincipalId);
     expect(rec.itens.find((i) => i.produtoId === prod!.id)?.consistente).toBe(true);
-  }, 60_000);
-
+  }, 60000);
   it('4: avulso e sem controle não geram estorno', async () => {
     const a = await converterBasico({ avulso: true });
     const c1 = await pedidos.cancelar(
-      ecolumeId,
+      empresaPrincipalId,
       a.ped.id,
       { motivo: 'Avulso cancelado', confirmar: true },
       ator,
@@ -346,10 +353,9 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
       where: { pedidoId: a.ped.id, motivo: 'ESTORNO_PEDIDO' },
     });
     expect(estA).toBe(0);
-
     const s = await converterBasico({ semControle: true, qtd: 3 });
     await pedidos.cancelar(
-      ecolumeId,
+      empresaPrincipalId,
       s.ped.id,
       { motivo: 'Sem controle', confirmar: true },
       ator,
@@ -360,13 +366,12 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     expect(estS).toBe(0);
     const p = await operacional.produto.findFirstOrThrow({ where: { id: s.prod!.id } });
     expect(p.estoqueAtual).toBe(0);
-  }, 60_000);
-
+  }, 60000);
   it('8: NF-e autorizada bloqueia cancelamento', async () => {
     const { orc, ped, prod } = await converterBasico({ estoque: 5, qtd: 1 });
     await operacional.notaFiscal.create({
       data: {
-        empresaId: ecolumeId,
+        empresaId: empresaPrincipalId,
         orcamentoId: orc.id,
         oportunidadeId: ped.oportunidadeId,
         status: StatusNotaFiscal.AUTORIZADA,
@@ -377,7 +382,7 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     });
     await expect(
       pedidos.cancelar(
-        ecolumeId,
+        empresaPrincipalId,
         ped.id,
         { motivo: 'Tentativa com NF', confirmar: true },
         ator,
@@ -387,13 +392,22 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     expect(p.estoqueAtual).toBe(4);
     const pedDb = await operacional.pedido.findFirstOrThrow({ where: { id: ped.id } });
     expect(pedDb.status).toBe(StatusPedido.CONFIRMADO);
-  }, 45_000);
-
+  }, 45000);
   it('9: duplicado e concorrente — um estorno', async () => {
     const { ped, prod } = await converterBasico({ estoque: 8, qtd: 3 });
     const [a, b] = await Promise.allSettled([
-      pedidos.cancelar(ecolumeId, ped.id, { motivo: 'Concorrente A', confirmar: true }, ator),
-      pedidos.cancelar(ecolumeId, ped.id, { motivo: 'Concorrente B', confirmar: true }, ator),
+      pedidos.cancelar(
+        empresaPrincipalId,
+        ped.id,
+        { motivo: 'Concorrente A', confirmar: true },
+        ator,
+      ),
+      pedidos.cancelar(
+        empresaPrincipalId,
+        ped.id,
+        { motivo: 'Concorrente B', confirmar: true },
+        ator,
+      ),
     ]);
     const ok = [a, b].filter((r) => r.status === 'fulfilled');
     const falha = [a, b].filter((r) => r.status === 'rejected');
@@ -405,12 +419,10 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     expect(estornos).toBe(1);
     const p = await operacional.produto.findFirstOrThrow({ where: { id: prod!.id } });
     expect(p.estoqueAtual).toBe(8);
-
     await expect(
-      pedidos.cancelar(ecolumeId, ped.id, { motivo: 'De novo', confirmar: true }, ator),
+      pedidos.cancelar(empresaPrincipalId, ped.id, { motivo: 'De novo', confirmar: true }, ator),
     ).rejects.toMatchObject({ codigo: 'PEDIDO_JA_CANCELADO' });
-  }, 45_000);
-
+  }, 45000);
   it('10: rollback se auditoria de cancelamento falhar', async () => {
     const { ped, prod } = await converterBasico({ estoque: 6, qtd: 2 });
     const original = auditoria.registrar.bind(auditoria);
@@ -422,14 +434,13 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
     };
     await expect(
       pedidos.cancelar(
-        ecolumeId,
+        empresaPrincipalId,
         ped.id,
         { motivo: 'Rollback teste', confirmar: true },
         ator,
       ),
     ).rejects.toBeTruthy();
     auditoria.registrar = original;
-
     const pedDb = await operacional.pedido.findFirstOrThrow({ where: { id: ped.id } });
     expect(pedDb.status).toBe(StatusPedido.CONFIRMADO);
     const p = await operacional.produto.findFirstOrThrow({ where: { id: prod!.id } });
@@ -438,63 +449,48 @@ describe.skipIf(!ATIVO)('ECOL-18 Cancelamento de pedido', () => {
       where: { pedidoId: ped.id, motivo: 'ESTORNO_PEDIDO' },
     });
     expect(est).toBe(0);
-  }, 45_000);
-
+  }, 45000);
   it('11: lista de compra após estorno deixa de listar o negativo', async () => {
     const { ped, prod } = await converterBasico({ estoque: 1, qtd: 5 });
-    const antes = await produtos.listaCompra(ecolumeId);
+    const antes = await produtos.listaCompra(empresaPrincipalId);
     expect(antes.flatMap((g) => g.itens).some((i) => i.produtoId === prod!.id)).toBe(true);
     await pedidos.cancelar(
-      ecolumeId,
+      empresaPrincipalId,
       ped.id,
       { motivo: 'Atualiza lista de compra', confirmar: true },
       ator,
     );
-    const depois = await produtos.listaCompra(ecolumeId);
+    const depois = await produtos.listaCompra(empresaPrincipalId);
     expect(depois.flatMap((g) => g.itens).some((i) => i.produtoId === prod!.id)).toBe(false);
-  }, 45_000);
-
-  it('12: permissões, isolamento e legado', async () => {
+  }, 45000);
+  it('12: permissões, isolamento entre empresas', async () => {
     const { ped } = await converterBasico({ estoque: 3, qtd: 1 });
     await expect(
       pedidos.cancelar(
-        ecolumeId,
+        empresaPrincipalId,
         ped.id,
         { motivo: 'Sem permissao', confirmar: true },
         { id: vendedorId, perfil: PerfilUsuario.VENDEDOR },
       ),
     ).rejects.toMatchObject({ codigo: 'SEM_PERMISSAO' });
-
     await permissoes.conceder(
-      ecolumeId,
+      empresaPrincipalId,
       vendedorId,
       [PermissaoComercial.CANCELAR_PEDIDO],
       usuarioId,
     );
     const ok = await pedidos.cancelar(
-      ecolumeId,
+      empresaPrincipalId,
       ped.id,
       { motivo: 'Com permissao', confirmar: true },
       { id: vendedorId, perfil: PerfilUsuario.VENDEDOR },
     );
     expect(ok.status).toBe(StatusPedido.CANCELADO);
-
     await expect(
-      pedidos.cancelar(
-        padraoId,
-        ped.id,
-        { motivo: 'Legado', confirmar: true },
-        ator,
-      ),
-    ).rejects.toMatchObject({ codigo: 'PEDIDO_INDISPONIVEL' });
-
+      pedidos.cancelar(empresaSecundariaId, ped.id, { motivo: 'Legado', confirmar: true }, ator),
+    ).rejects.toMatchObject({ codigo: 'PEDIDO_NAO_ENCONTRADO' });
     await expect(
-      pedidos.cancelar(
-        ecolumeId,
-        ped.id,
-        { motivo: 'Repeticao', confirmar: true },
-        ator,
-      ),
+      pedidos.cancelar(empresaPrincipalId, ped.id, { motivo: 'Repeticao', confirmar: true }, ator),
     ).rejects.toMatchObject({ codigo: 'PEDIDO_JA_CANCELADO' });
-  }, 60_000);
+  }, 60000);
 });

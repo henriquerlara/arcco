@@ -29,6 +29,8 @@ interface OpcoesRequisicao {
   query?: Record<string, unknown> | undefined;
   sinal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Evita loop infinito ao reexecutar após renovar o access token. */
+  _aposRenovar?: boolean;
 }
 
 function montarQuery(query?: Record<string, unknown>): string {
@@ -46,8 +48,65 @@ function montarQuery(query?: Record<string, unknown>): string {
   return s ? `?${s}` : '';
 }
 
+const ROTAS_SEM_RENOVAR = [
+  '/autenticacao/entrar',
+  '/autenticacao/cadastrar',
+  '/autenticacao/renovar',
+];
+
+function podeTentarRenovar(caminho: string): boolean {
+  return !ROTAS_SEM_RENOVAR.some((r) => caminho.startsWith(r));
+}
+
+/** Single-flight: várias 401 simultâneas compartilham um único POST /renovar. */
+let renovando: Promise<boolean> | null = null;
+
+async function tentarRenovarAccess(): Promise<boolean> {
+  if (!renovando) {
+    renovando = (async () => {
+      try {
+        const resposta = await fetch(`${BASE_URL}/autenticacao/renovar`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        });
+        return resposta.ok;
+      } catch {
+        return false;
+      } finally {
+        renovando = null;
+      }
+    })();
+  }
+  return renovando;
+}
+
+async function encerrarSessaoNoCliente(): Promise<void> {
+  try {
+    const { useAutenticacaoStore } = await import('@/stores/autenticacao');
+    const auth = useAutenticacaoStore();
+    auth.limpar();
+    // O beforeEach aguarda carregarSessao(); redirecionar aqui durante o bootstrap trava a navegação (tela branca).
+    if (!auth.sessaoResolvida) return;
+  } catch {
+    /* store ainda não disponível no bootstrap */
+  }
+  try {
+    const { default: router } = await import('@/router');
+    const rota = router.currentRoute.value;
+    const nome = typeof rota.name === 'string' ? rota.name : '';
+    if (nome === 'entrar' || nome === 'cadastrar') return;
+    await router.push({
+      name: 'entrar',
+      query: { redirecionar: rota.fullPath },
+    });
+  } catch {
+    /* router ainda não disponível */
+  }
+}
+
 export async function requisitar<T>(caminho: string, opcoes: OpcoesRequisicao = {}): Promise<T> {
-  const { metodo = 'GET', corpo, query, sinal, headers } = opcoes;
+  const { metodo = 'GET', corpo, query, sinal, headers, _aposRenovar } = opcoes;
   const url = `${BASE_URL}${caminho}${montarQuery(query)}`;
   const ehFormData = typeof FormData !== 'undefined' && corpo instanceof FormData;
 
@@ -70,6 +129,18 @@ export async function requisitar<T>(caminho: string, opcoes: OpcoesRequisicao = 
       mensagem: 'Não foi possível conectar ao servidor. Verifique sua conexão.',
       detalhes: causa instanceof Error ? { erro: causa.message } : null,
     });
+  }
+
+  if (
+    resposta.status === 401 &&
+    !_aposRenovar &&
+    podeTentarRenovar(caminho)
+  ) {
+    const ok = await tentarRenovarAccess();
+    if (ok) {
+      return requisitar<T>(caminho, { ...opcoes, _aposRenovar: true });
+    }
+    await encerrarSessaoNoCliente();
   }
 
   if (resposta.status === 204) {

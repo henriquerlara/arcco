@@ -24,7 +24,7 @@ export class ArquivosService {
     const extensao = path.extname(entrada.nome) || '';
     const nomeArmazenamento = `${empresaId}/${new Date().getFullYear()}/${randomUUID()}${extensao}`;
 
-    const { caminho, url } = await this.storage.salvar({
+    const { caminho } = await this.storage.salvar({
       nomeArmazenamento,
       conteudo: entrada.conteudo,
       tipoMime: entrada.tipoMime,
@@ -34,12 +34,10 @@ export class ArquivosService {
       data: {
         empresaId,
         nome: entrada.nome,
-        nomeArmazenamento,
         tipoMime: entrada.tipoMime,
         tamanho: entrada.conteudo.length,
         provedor: this.storage.nome,
         caminho,
-        url: url ?? null,
         entidade: entrada.entidade ?? null,
         entidadeId: entrada.entidadeId ?? null,
         enviadoPorId: usuarioId,
@@ -49,7 +47,11 @@ export class ArquivosService {
 
   listar(empresaId: string, entidade?: string, entidadeId?: string) {
     return this.prisma.arquivo.findMany({
-      where: { empresaId, ...(entidade ? { entidade } : {}), ...(entidadeId ? { entidadeId } : {}) },
+      where: {
+        empresaId,
+        ...(entidade ? { entidade } : {}),
+        ...(entidadeId ? { entidadeId } : {}),
+      },
       orderBy: { criadoEm: 'desc' },
     });
   }
@@ -62,7 +64,7 @@ export class ArquivosService {
 
   async urlAssinada(empresaId: string, id: string) {
     const arquivo = await this.obter(empresaId, id);
-    const url = await this.storage.obterUrl(arquivo.caminho);
+    const url = await this.storage.obterUrl(arquivo.caminho, arquivo.id);
     return { url };
   }
 

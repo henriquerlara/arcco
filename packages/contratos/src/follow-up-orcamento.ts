@@ -1,17 +1,17 @@
 /**
- * ECOL-21 — prazo padrão §16.4 para orçamento ENVIADO sem movimentação.
- * Editável via `configuracoes.diasOrcamentoSemMovimentacao` (ECOL-02).
+ * Prazo padrão para orçamento ENVIADO sem movimentação.
+ * Editável via `configuracoes.diasOrcamentoSemMovimentacao` ().
  */
 export const DIAS_ORCAMENTO_SEM_MOVIMENTACAO_PADRAO = 7;
 
 /** Chave em Empresa.configuracoes (plataforma). */
 export const CONFIG_DIAS_ORCAMENTO_SEM_MOVIMENTACAO = 'diasOrcamentoSemMovimentacao';
 
-/** Prefixo do título do follow-up automático Ecolume (deduplicação). */
+/** Prefixo do título do follow-up automático Comercial (deduplicação). */
 export const TITULO_FOLLOW_UP_ORC_PREFIX = 'Follow-up ORC';
 
 /**
- * "Sem movimentação" (§13.3): referência = `orcamento.enviadoEm`,
+ * "Sem movimentação": referência = `orcamento.enviadoEm`,
  * com fallback para `atualizadoEm` se `enviadoEm` estiver nulo em legado.
  * Mudança de status para fora de ENVIADO remove elegibilidade.
  * Eventos do negócio não reiniciam o relógio do orçamento.

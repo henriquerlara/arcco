@@ -18,14 +18,14 @@ export const TipoContato = {
 } as const;
 export type TipoContato = (typeof TipoContato)[keyof typeof TipoContato];
 
-/** Natureza fiscal do contato na personalização ECOLUME (aditivo; nulo no legado). */
+/** Natureza fiscal do contato. */
 export const NaturezaPessoa = {
   PF: 'PF',
   PJ: 'PJ',
 } as const;
 export type NaturezaPessoa = (typeof NaturezaPessoa)[keyof typeof NaturezaPessoa];
 
-/** Tipo de parceria ECOLUME (ECOL-10a). Independente de TipoContato legado. */
+/** Tipo de parceria, independente da classificação da pessoa. */
 export const TipoParceiro = {
   ARQUITETO_DESIGNER: 'ARQUITETO_DESIGNER',
   INSTALADOR_ELETRICISTA: 'INSTALADOR_ELETRICISTA',
@@ -33,10 +33,10 @@ export const TipoParceiro = {
 } as const;
 export type TipoParceiro = (typeof TipoParceiro)[keyof typeof TipoParceiro];
 
-/** RT padrão de novo parceiro enquanto ECOL-02 não expõe o parâmetro editável. */
+/** RT padrão de novo parceiro enquanto não expõe o parâmetro editável. */
 export const RT_PADRAO_PARCEIRO = 10;
 
-/** Origem do negócio ECOLUME (ECOL-11). */
+/** Origem do negócio COMERCIAL (). */
 export const OrigemNegocio = {
   CLIENTE_DIRETO: 'CLIENTE_DIRETO',
   VIA_PARCEIRO: 'VIA_PARCEIRO',
@@ -65,17 +65,16 @@ export const OrigemHistoricoEtapa = {
   CHATBOT: 'CHATBOT',
   ORCAMENTO_WHATSAPP: 'ORCAMENTO_WHATSAPP',
 } as const;
-export type OrigemHistoricoEtapa =
-  (typeof OrigemHistoricoEtapa)[keyof typeof OrigemHistoricoEtapa];
+export type OrigemHistoricoEtapa = (typeof OrigemHistoricoEtapa)[keyof typeof OrigemHistoricoEtapa];
 
 export const ChaveEtapaSistema = {
   NOVO_CONTATO: 'NOVO_CONTATO',
   QUALIFICACAO: 'QUALIFICACAO',
   ORCAMENTO_ENVIADO: 'ORCAMENTO_ENVIADO',
   NEGOCIACAO: 'NEGOCIACAO',
-  /** ECOL-19 — pré-venda Ecolume (substitui QUALIFICACAO na flag). */
+  /** Etapas de pré-venda. */
   ORCAMENTO_EM_ABERTO: 'ORCAMENTO_EM_ABERTO',
-  /** ECOL-17/19 — pós-venda. */
+  /** pós-venda. */
   PEDIDO_CONFIRMADO: 'PEDIDO_CONFIRMADO',
   EM_SEPARACAO: 'EM_SEPARACAO',
   PRONTO_ENTREGA: 'PRONTO_ENTREGA',
@@ -87,15 +86,15 @@ export const ChaveEtapaSistema = {
 } as const;
 export type ChaveEtapaSistema = (typeof ChaveEtapaSistema)[keyof typeof ChaveEtapaSistema];
 
-/** Colunas pré-venda ECOLUME (§12.1). */
-export const COLUNAS_PRE_VENDA_ECOLUME = [
+/** Colunas de pré-venda. */
+export const COLUNAS_PRE_VENDA = [
   ChaveEtapaSistema.NOVO_CONTATO,
   ChaveEtapaSistema.ORCAMENTO_EM_ABERTO,
   ChaveEtapaSistema.PERDIDO,
 ] as const;
 
-/** Colunas pós-venda ECOLUME (§12.1) — cards de Pedido. */
-export const COLUNAS_POS_VENDA_ECOLUME = [
+/** Colunas de pós-venda — cards de pedido. */
+export const COLUNAS_POS_VENDA = [
   ChaveEtapaSistema.PEDIDO_CONFIRMADO,
   ChaveEtapaSistema.EM_SEPARACAO,
   ChaveEtapaSistema.PRONTO_ENTREGA,
@@ -104,7 +103,7 @@ export const COLUNAS_POS_VENDA_ECOLUME = [
 ] as const;
 
 /**
- * ECOL-19 — fase do pedido no Kanban (independente de StatusPedido.CANCELADO).
+ * fase do pedido no Kanban (independente de StatusPedido.CANCELADO).
  * FINALIZADO usa StatusPedido; CANCELADO sai do funil ativo.
  */
 export const FaseKanbanPedido = {
@@ -115,7 +114,7 @@ export const FaseKanbanPedido = {
 } as const;
 export type FaseKanbanPedido = (typeof FaseKanbanPedido)[keyof typeof FaseKanbanPedido];
 
-/** Motivos padrão §12.2 — lista editável fica na ECOL-02. */
+/** Motivos padrão de perda; a lista é editável nos parâmetros da empresa. */
 export const MOTIVOS_PERDA_PADRAO = [
   { codigo: 'PRECO', rotulo: 'Preço', exigeDescricao: false },
   { codigo: 'PRAZO', rotulo: 'Prazo', exigeDescricao: false },
@@ -143,14 +142,14 @@ export const TipoAtividade = {
   REVISAR_ORCAMENTO: 'REVISAR_ORCAMENTO',
   FOLLOW_UP: 'FOLLOW_UP',
   TAREFA: 'TAREFA',
-  /** ECOL-20 — Agenda Ecolume (§13.1). */
+  /** Agenda comercial. */
   ENTREGA: 'ENTREGA',
   VISITA: 'VISITA',
 } as const;
 export type TipoAtividade = (typeof TipoAtividade)[keyof typeof TipoAtividade];
 
-/** Tipos oferecidos na Agenda com flag ECOLUME (§13.1). */
-export const TIPOS_ATIVIDADE_ECOLUME = [
+/** Tipos de atividade oferecidos na Agenda. */
+export const TIPOS_ATIVIDADE_COMERCIAIS = [
   TipoAtividade.ENTREGA,
   TipoAtividade.VISITA,
   TipoAtividade.REUNIAO,
@@ -158,7 +157,7 @@ export const TIPOS_ATIVIDADE_ECOLUME = [
   TipoAtividade.TAREFA,
 ] as const;
 
-/** Período do dia para entrega sem horário exato (§13.2). */
+/** Período do dia para entrega sem horário exato. */
 export const PeriodoDiaEntrega = {
   MANHA: 'MANHA',
   TARDE: 'TARDE',
@@ -182,8 +181,7 @@ export const ModoConexaoWhatsApp = {
   CLOUD_API: 'cloud_api',
   COEXISTENCE: 'coexistence',
 } as const;
-export type ModoConexaoWhatsApp =
-  (typeof ModoConexaoWhatsApp)[keyof typeof ModoConexaoWhatsApp];
+export type ModoConexaoWhatsApp = (typeof ModoConexaoWhatsApp)[keyof typeof ModoConexaoWhatsApp];
 
 export const StatusConexaoWhatsApp = {
   DESCONECTADO: 'DESCONECTADO',
@@ -258,31 +256,6 @@ export const TipoCampoPersonalizado = {
 export type TipoCampoPersonalizado =
   (typeof TipoCampoPersonalizado)[keyof typeof TipoCampoPersonalizado];
 
-export const RamoProduto = {
-  CONSTRUCAO: 'CONSTRUCAO',
-  SAUDE: 'SAUDE',
-} as const;
-export type RamoProduto = (typeof RamoProduto)[keyof typeof RamoProduto];
-
-export const StatusConsulta = {
-  AGENDADA: 'AGENDADA',
-  CONFIRMADA: 'CONFIRMADA',
-  REALIZADA: 'REALIZADA',
-  CANCELADA: 'CANCELADA',
-} as const;
-export type StatusConsulta = (typeof StatusConsulta)[keyof typeof StatusConsulta];
-
-export const ESPECIALIDADES_CLINICA = [
-  { id: 'clinico_geral', rotulo: 'Clínico geral' },
-  { id: 'cardiologia', rotulo: 'Cardiologia' },
-  { id: 'dermatologia', rotulo: 'Dermatologia' },
-  { id: 'pediatria', rotulo: 'Pediatria' },
-  { id: 'ginecologia', rotulo: 'Ginecologia' },
-  { id: 'ortopedia', rotulo: 'Ortopedia' },
-  { id: 'neurologia', rotulo: 'Neurologia' },
-  { id: 'psiquiatria', rotulo: 'Psiquiatria' },
-] as const;
-
 export const SegmentoEmpresa = {
   ILUMINACAO: 'ILUMINACAO',
   PISOS_REVESTIMENTOS: 'PISOS_REVESTIMENTOS',
@@ -316,9 +289,9 @@ export const StatusOrcamento = {
   ACEITO: 'ACEITO',
   CANCELADO: 'CANCELADO',
   CONVERTIDO: 'CONVERTIDO',
-  /** ECOL-12 — enviado substituído por outro no mesmo negócio. */
+  /** enviado substituído por outro no mesmo negócio. */
   SUBSTITUIDO: 'SUBSTITUIDO',
-  /** ECOL-12 — recusado; somente leitura. */
+  /** recusado; somente leitura. */
   RECUSADO: 'RECUSADO',
 } as const;
 export type StatusOrcamento = (typeof StatusOrcamento)[keyof typeof StatusOrcamento];
@@ -343,9 +316,9 @@ export const StatusNotaFiscal = {
 export type StatusNotaFiscal = (typeof StatusNotaFiscal)[keyof typeof StatusNotaFiscal];
 
 /**
- * ECOL-16 — status do pedido.
- * CONFIRMADO: estrutura criada (ECOL-17 completa pagamentos/checklist/baixa).
- * FINALIZADO / CANCELADO: reservados às ECOL-17/18.
+ * status do pedido.
+ * CONFIRMADO: estrutura criada (completa pagamentos/checklist/baixa).
+ * FINALIZADO / CANCELADO: reservados às .
  */
 export const StatusPedido = {
   CONFIRMADO: 'CONFIRMADO',
@@ -354,7 +327,7 @@ export const StatusPedido = {
 } as const;
 export type StatusPedido = (typeof StatusPedido)[keyof typeof StatusPedido];
 
-/** ECOL-17 — §11.4 modelos de pagamento. */
+/** Modelos de pagamento. */
 export const ModeloPagamentoPedido = {
   PIX_AVISTA: 'PIX_AVISTA',
   CARTAO_CREDITO: 'CARTAO_CREDITO',
@@ -378,19 +351,12 @@ export const StatusComissaoPedido = {
   PAGA: 'PAGA',
   CANCELADA: 'CANCELADA',
 } as const;
-export type StatusComissaoPedido =
-  (typeof StatusComissaoPedido)[keyof typeof StatusComissaoPedido];
+export type StatusComissaoPedido = (typeof StatusComissaoPedido)[keyof typeof StatusComissaoPedido];
 
 export const TipoChecklistPedido = {
   PAGAMENTO_RECEBIDO: 'PAGAMENTO_RECEBIDO',
-  ITENS_COMPRADOS: 'ITENS_COMPRADOS',
-  MATERIAL_SEPARADO: 'MATERIAL_SEPARADO',
-  NF_EMITIDA: 'NF_EMITIDA',
-  ENTREGUE: 'ENTREGUE',
-  COMISSAO_PAGA: 'COMISSAO_PAGA',
 } as const;
-export type TipoChecklistPedido =
-  (typeof TipoChecklistPedido)[keyof typeof TipoChecklistPedido];
+export type TipoChecklistPedido = (typeof TipoChecklistPedido)[keyof typeof TipoChecklistPedido];
 
 export const TipoMovimentacaoEstoque = {
   ENTRADA: 'ENTRADA',
@@ -400,7 +366,7 @@ export const TipoMovimentacaoEstoque = {
 export type TipoMovimentacaoEstoque =
   (typeof TipoMovimentacaoEstoque)[keyof typeof TipoMovimentacaoEstoque];
 
-/** Motivos da seção 7.9 — usados só com a flag ECOLUME (ECOL-06). */
+/** Motivos disponíveis para o ajuste de estoque. */
 export const MotivoAjusteEstoque = {
   ESTOQUE_INICIAL: 'ESTOQUE_INICIAL',
   INVENTARIO: 'INVENTARIO',
