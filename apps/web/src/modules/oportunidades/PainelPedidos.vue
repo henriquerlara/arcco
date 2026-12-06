@@ -849,7 +849,7 @@ function rotuloNf(status: string) {
                     type="number"
                     :min="0"
                     :max="item.quantidadeDisponivel"
-                    step="0.0001"
+                    step="1"
                   />
                 </div>
                 <div>

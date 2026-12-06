@@ -164,8 +164,10 @@ async function salvar() {
   {
     if (form.clienteRapido) {
       if (form.clienteNome.trim().length < 2) erros.clienteNome = 'Informe o nome';
-      if (form.clienteTelefone.replace(/\D/g, '').length < 8)
+      const digitosTel = form.clienteTelefone.replace(/\D/g, '');
+      if (digitosTel.length > 0 && digitosTel.length < 8) {
         erros.clienteTelefone = 'Telefone inválido';
+      }
     } else if (!form.contatoId) {
       erros.contatoId = 'Selecione o cliente';
     }
@@ -269,7 +271,7 @@ async function salvar() {
           <MensagemErro :mensagem="erros.clienteNome" />
         </div>
         <div class="space-y-1.5">
-          <Label obrigatorio>Telefone</Label>
+          <Label>Telefone</Label>
           <Input
             v-model="form.clienteTelefone"
             mascara="telefone"

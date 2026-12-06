@@ -1,21 +1,29 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { RouterLink } from 'vue-router';
-import { useQuery } from '@tanstack/vue-query';
+import { useQuery, useQueryClient } from '@tanstack/vue-query';
+import { Check } from 'lucide-vue-next';
 import TabelaDados, { type ColunaTabela } from '@/components/compartilhados/TabelaDados.vue';
 import Paginacao from '@/components/compartilhados/Paginacao.vue';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
+import ModalConfirmacao from '@/components/compartilhados/ModalConfirmacao.vue';
 import Card from '@/components/ui/Card.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import CardContent from '@/components/ui/CardContent.vue';
+import Button from '@/components/ui/Button.vue';
 import type { ComissaoParceiroLinha } from '@/types';
-import { servicoContatos } from '@/services';
+import { servicoContatos, servicoPedidos } from '@/services';
 import { formatarData, formatarMoeda } from '@/composables/formatadores';
+import { useNotificacao } from '@/composables/useNotificacao';
 
 const props = defineProps<{ de?: string; ate?: string }>();
 
+const queryClient = useQueryClient();
+const { notificarErro, sucesso } = useNotificacao();
 const pagina = ref(1);
+const alvo = ref<ComissaoParceiroLinha | null>(null);
+const confirmando = ref(false);
 
 const filtros = computed(() => ({
   status: 'A_PAGAR',
@@ -38,9 +46,41 @@ const colunas: ColunaTabela[] = [
   { chave: 'venda', rotulo: 'Venda', alinhamento: 'direita' },
   { chave: 'rt', rotulo: 'RT', alinhamento: 'centro' },
   { chave: 'comissao', rotulo: 'Comissão', alinhamento: 'direita' },
+  { chave: 'acao', rotulo: 'Pago', alinhamento: 'centro' },
 ];
 
 const linhas = computed(() => data.value?.dados ?? []);
+
+const modalAberto = computed({
+  get: () => alvo.value != null,
+  set: (aberto: boolean) => {
+    if (!aberto) alvo.value = null;
+  },
+});
+
+async function confirmarPago() {
+  if (!alvo.value || confirmando.value) return;
+  confirmando.value = true;
+  try {
+    await servicoPedidos.marcarComissaoPaga(alvo.value.pedidoId, {
+      comissaoId: alvo.value.id,
+    });
+    sucesso('Comissão marcada como paga.');
+    alvo.value = null;
+    await refetch();
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['comissoes'] }),
+      queryClient.invalidateQueries({ queryKey: ['contatos'] }),
+      queryClient.invalidateQueries({ queryKey: ['contato'] }),
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      queryClient.invalidateQueries({ queryKey: ['pedidos'] }),
+    ]);
+  } catch (e) {
+    notificarErro(e);
+  } finally {
+    confirmando.value = false;
+  }
+}
 </script>
 
 <template>
@@ -104,6 +144,17 @@ const linhas = computed(() => data.value?.dados ?? []);
               : '—'
           }}
         </template>
+        <template #celula-acao="{ linha }">
+          <Button
+            variante="contorno"
+            tamanho="icone-sm"
+            title="Marcar como paga"
+            aria-label="Marcar como paga"
+            @click="alvo = linha as ComissaoParceiroLinha"
+          >
+            <Check class="size-4" />
+          </Button>
+        </template>
         <template #rodape>
           <Paginacao
             v-if="data?.paginacao"
@@ -113,5 +164,18 @@ const linhas = computed(() => data.value?.dados ?? []);
         </template>
       </TabelaDados>
     </CardContent>
+
+    <ModalConfirmacao
+      v-model="modalAberto"
+      titulo="Marcar comissão como paga?"
+      :descricao="
+        alvo
+          ? `Confirme que a comissão de ${formatarMoeda(alvo.valorComissao ?? 0)} (${alvo.parceiroNome || 'parceiro'} · ${alvo.pedidoNumero}) já foi paga fora do ARCCO. Só atualiza o registro.`
+          : ''
+      "
+      texto-confirmar="Já paguei"
+      :carregando="confirmando"
+      @confirmar="confirmarPago"
+    />
   </Card>
 </template>

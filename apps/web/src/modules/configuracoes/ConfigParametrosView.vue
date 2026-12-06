@@ -34,6 +34,7 @@ const form = reactive({
   diasOrcamentoSemMovimentacao: 7,
   diasChecklistPendente: 7,
   rtPadraoParceiro: 10,
+  percentualBaseRtVenda: 100,
   margemPadraoGlobal: '' as string,
   validadeOrcamentoDias: '' as string,
   descontoMaximoPercentual: '' as string,
@@ -59,6 +60,7 @@ watch(
     form.diasOrcamentoSemMovimentacao = p.diasOrcamentoSemMovimentacao;
     form.diasChecklistPendente = p.diasChecklistPendente;
     form.rtPadraoParceiro = p.rtPadraoParceiro;
+    form.percentualBaseRtVenda = p.percentualBaseRtVenda ?? 100;
     form.margemPadraoGlobal = p.margemPadraoGlobal != null ? String(p.margemPadraoGlobal) : '';
     form.validadeOrcamentoDias =
       p.validadeOrcamentoDias != null ? String(p.validadeOrcamentoDias) : '';
@@ -92,6 +94,12 @@ async function salvar() {
   if (!form.modelosPagamentoHabilitados.length) {
     erros.modelosPagamento = 'Selecione ao menos um modelo de pagamento';
   }
+  if (auth.temModulo('parceiros')) {
+    const base = Number(form.percentualBaseRtVenda);
+    if (!Number.isFinite(base) || base < 0 || base > 100) {
+      erros.percentualBaseRtVenda = 'Informe um percentual entre 0 e 100';
+    }
+  }
   if (!form.motivosPerda.length) {
     erros.motivosPerda = 'Mantenha ao menos um motivo de perda';
   }
@@ -105,7 +113,11 @@ async function salvar() {
       diasOrcamentoSemMovimentacao: form.diasOrcamentoSemMovimentacao,
       diasChecklistPendente: form.diasChecklistPendente,
       ...(auth.temModulo('parceiros')
-        ? { rtPadraoParceiro: form.rtPadraoParceiro, baseRtComissao: 'TOTAL_PEDIDO' as const }
+        ? {
+            rtPadraoParceiro: form.rtPadraoParceiro,
+            percentualBaseRtVenda: form.percentualBaseRtVenda,
+            baseRtComissao: 'TOTAL_PEDIDO' as const,
+          }
         : {}),
       margemPadraoGlobal: numOuNull(form.margemPadraoGlobal),
       validadeOrcamentoDias: numOuNull(form.validadeOrcamentoDias),
@@ -181,8 +193,21 @@ async function salvar() {
             />
           </div>
           <div v-if="auth.temModulo('parceiros')" class="space-y-1.5">
-            <Label>Base da comissão</Label>
-            <p class="text-sm text-texto">Total do pedido</p>
+            <Label class="inline-flex items-center gap-1">
+              % da venda na base do RT <AjudaTermo termo="base_rt_venda" />
+            </Label>
+            <Input
+              v-model.number="form.percentualBaseRtVenda"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+            />
+            <p class="text-xs text-texto-secundario">
+              Padrão da empresa para todos os parceiros. Ex.: 92 → o RT incide sobre 92% do total da
+              venda.
+            </p>
+            <MensagemErro :mensagem="erros.percentualBaseRtVenda" />
           </div>
           <div class="space-y-1.5">
             <Label>Desconto máximo sobre sugerido (%)</Label>

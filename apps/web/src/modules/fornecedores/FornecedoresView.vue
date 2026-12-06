@@ -7,14 +7,11 @@ import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
 import EstadoVazio from '@/components/compartilhados/EstadoVazio.vue';
 import Skeleton from '@/components/compartilhados/Skeleton.vue';
-import Card from '@/components/ui/Card.vue';
-import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Textarea from '@/components/ui/Textarea.vue';
-import Switch from '@/components/ui/Switch.vue';
 import type { Fornecedor } from '@/types';
 import { servicoFornecedores } from '@/services/fornecedores';
 import { aplicarMascara } from '@/composables/formatadores';
@@ -59,7 +56,6 @@ const form = reactive({
   telefone: '',
   email: '',
   observacoes: '',
-  ativo: true,
 });
 function abrirNovo() {
   editando.value = null;
@@ -73,7 +69,6 @@ function abrirNovo() {
     telefone: '',
     email: '',
     observacoes: '',
-    ativo: true,
   });
   formAberto.value = true;
 }
@@ -89,7 +84,6 @@ function abrirEdicao(f: Fornecedor) {
     telefone: f.telefone ?? '',
     email: f.email ?? '',
     observacoes: f.observacoes ?? '',
-    ativo: f.ativo,
   });
   formAberto.value = true;
 }
@@ -123,7 +117,7 @@ async function salvar() {
       telefone: form.telefone.trim() || null,
       email: form.email.trim() || null,
       observacoes: form.observacoes.trim() || null,
-      ativo: form.ativo,
+      ativo: true,
     };
     if (editando.value) {
       const corpo: Partial<typeof payload> = { ...payload };
@@ -179,8 +173,8 @@ async function excluir(f: Fornecedor) {
     </div>
 
     <EstadoErro v-if="isError" :erro="error" @tentar-novamente="refetch()" />
-    <div v-else-if="isLoading" class="grid gap-3 sm:grid-cols-2">
-      <Skeleton v-for="n in 4" :key="n" class="h-24" />
+    <div v-else-if="isLoading" class="space-y-2">
+      <Skeleton v-for="n in 5" :key="n" class="h-14" />
     </div>
     <EstadoVazio
       v-else-if="linhas.length === 0"
@@ -191,47 +185,60 @@ async function excluir(f: Fornecedor) {
         <Button @click="abrirNovo"><Plus class="size-4" /> Novo fornecedor</Button>
       </template>
     </EstadoVazio>
-    <div v-else class="grid gap-3 sm:grid-cols-2">
-      <Card v-for="f in linhas" :key="f.id" class="p-4">
-        <div class="flex items-start justify-between gap-3">
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
+    <div v-else class="overflow-x-auto rounded-md border border-borda">
+      <table class="w-full min-w-[640px] text-left text-sm">
+        <thead class="border-b border-borda bg-marfim/60 text-xs uppercase text-texto-secundario">
+          <tr>
+            <th class="px-3 py-2 font-medium">Nome</th>
+            <th class="px-3 py-2 font-medium">CNPJ</th>
+            <th v-if="podeVerSt" class="px-3 py-2 font-medium">ST %</th>
+            <th class="px-3 py-2 font-medium">Contato</th>
+            <th class="px-3 py-2 font-medium text-right">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="f in linhas"
+            :key="f.id"
+            class="border-b border-borda/60 last:border-0 hover:bg-marfim/40"
+          >
+            <td class="px-3 py-2">
               <p class="font-medium text-texto">{{ f.nomeCurto || f.nome }}</p>
-              <Badge v-if="!f.ativo" variante="neutro">Inativo</Badge>
-            </div>
-            <p v-if="f.nomeCurto" class="mt-0.5 text-sm text-texto-secundario">{{ f.nome }}</p>
-            <p class="mt-1 text-sm text-texto-secundario">{{ formatarCnpj(f.cnpj) }}</p>
-            <p v-if="podeVerSt && f.aliquotaSt != null" class="mt-1 text-xs text-texto-secundario">
-              ST {{ f.aliquotaSt }}%
-            </p>
-            <p
-              v-if="f.contatoNome || f.telefone || f.email"
-              class="mt-1 text-xs text-texto-secundario"
-            >
-              {{ [f.contatoNome, f.telefone, f.email].filter(Boolean).join(' · ') }}
-            </p>
-          </div>
-          <div class="flex shrink-0 gap-1">
-            <Button
-              v-if="podeEditar"
-              variante="fantasma"
-              tamanho="icone-sm"
-              @click="abrirEdicao(f)"
-            >
-              <Pencil class="size-4" />
-            </Button>
-            <Button
-              v-if="podeExcluir"
-              variante="fantasma"
-              tamanho="icone-sm"
-              :disabled="excluindo"
-              @click="excluir(f)"
-            >
-              <Trash2 class="size-4" />
-            </Button>
-          </div>
-        </div>
-      </Card>
+              <p v-if="f.nomeCurto" class="text-xs text-texto-secundario">{{ f.nome }}</p>
+            </td>
+            <td class="px-3 py-2 text-texto-secundario">{{ formatarCnpj(f.cnpj) }}</td>
+            <td v-if="podeVerSt" class="px-3 py-2 text-texto-secundario">
+              {{ f.aliquotaSt != null ? `${f.aliquotaSt}%` : '—' }}
+            </td>
+            <td class="px-3 py-2 text-texto-secundario">
+              {{
+                [f.contatoNome, f.telefone, f.email].filter(Boolean).join(' · ') || '—'
+              }}
+            </td>
+            <td class="px-3 py-2">
+              <div class="flex justify-end gap-1">
+                <Button
+                  v-if="podeEditar"
+                  variante="fantasma"
+                  tamanho="icone-sm"
+                  @click="abrirEdicao(f)"
+                >
+                  <Pencil class="size-4" />
+                </Button>
+                <Button
+                  v-if="podeExcluir"
+                  variante="fantasma"
+                  tamanho="icone-sm"
+                  :disabled="excluindo"
+                  @click="excluir(f)"
+                >
+                  <Trash2 class="size-4" />
+                </Button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <Dialog v-model="formAberto" :titulo="editando ? 'Editar fornecedor' : 'Novo fornecedor'">
@@ -269,7 +276,7 @@ async function excluir(f: Fornecedor) {
           />
           <MensagemErro :mensagem="erros.aliquotaSt" />
           <p class="text-xs text-texto-secundario">
-            Obrigatório; zero permitido. Não altera preço de venda.
+            Obrigatório; zero permitido. Não altera preço de custo do produto.
           </p>
         </div>
         <div class="space-y-1.5">
@@ -287,10 +294,6 @@ async function excluir(f: Fornecedor) {
         <div class="space-y-1.5 sm:col-span-2">
           <Label>Observações</Label>
           <Textarea v-model="form.observacoes" :rows="2" />
-        </div>
-        <div class="flex items-center gap-2">
-          <Switch v-model="form.ativo" />
-          <span class="text-sm">Ativo</span>
         </div>
         <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
           <Button variante="secundario" type="button" @click="formAberto = false">Cancelar</Button>

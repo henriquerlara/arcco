@@ -12,7 +12,6 @@ import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
-import Switch from '@/components/ui/Switch.vue';
 import MensagemErro from '@/components/ui/MensagemErro.vue';
 import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 import SeletorProduto from '@/components/formularios/SeletorProduto.vue';
@@ -69,7 +68,7 @@ function inicializarDecisoes(prev: ConferenciaNota) {
       acao: item.acaoSugerida,
       produtoId: item.produtoReconhecido?.id ?? null,
       descricaoComercial: item.descricaoComercialSugerida,
-      controlaEstoque: item.controlaEstoqueSugerido,
+      controlaEstoque: true,
       custoReferenciaSaldo: null,
       precisaCustoRef: item.precisaCustoReferenciaSaldo,
     };
@@ -119,11 +118,11 @@ function aoMudarAcao(numeroItem: number, acao: DecisaoItem['acao']) {
     d.produtoId = null;
     d.precisaCustoRef = false;
     d.custoReferenciaSaldo = null;
-    d.controlaEstoque = item.controlaEstoqueSugerido;
+    d.controlaEstoque = true;
   } else if (acao === 'reconhecido') {
     d.produtoId = item.produtoReconhecido?.id ?? null;
     d.precisaCustoRef = item.precisaCustoReferenciaSaldo;
-    d.controlaEstoque = item.produtoReconhecido?.controlaEstoque ?? item.controlaEstoqueSugerido;
+    d.controlaEstoque = true;
   } else {
     // vincular: mantém produtoId se já houver; senão limpa
     if (!d.produtoId && item.produtoReconhecido) {
@@ -143,16 +142,15 @@ function aoSelecionarProduto(numeroItem: number, produto: Produto | null) {
     d.precisaCustoRef = false;
     return;
   }
-  d.controlaEstoque = produto.controlaEstoque;
+  d.controlaEstoque = true;
   if (!d.descricaoComercial?.trim()) {
     d.descricaoComercial = produto.nome;
   }
   // Sem custoMedio na lista (), usa a dica do preview se for o mesmo produto.
   d.precisaCustoRef =
-    produto.controlaEstoque &&
-    (item?.produtoReconhecido?.id === produto.id
+    item?.produtoReconhecido?.id === produto.id
       ? Boolean(item.precisaCustoReferenciaSaldo)
-      : produto.estoqueAtual > 0);
+      : produto.estoqueAtual > 0;
 }
 function mostrarSeletor(d: DecisaoLocal, item: ConferenciaItem): boolean {
   return d.acao === 'vincular' || (d.acao === 'reconhecido' && Boolean(item.produtoReconhecido));
@@ -172,7 +170,6 @@ function validarConferencia(): boolean {
     }
     if (
       d.precisaCustoRef &&
-      d.controlaEstoque &&
       (d.custoReferenciaSaldo == null || d.custoReferenciaSaldo < 0)
     ) {
       erros[`custo-${item.numeroItem}`] = 'Informe o custo de referência do saldo (zero ou maior)';
@@ -209,7 +206,7 @@ function montarItensDecisao(): DecisaoItem[] {
       acao,
       produtoId,
       descricaoComercial: d.descricaoComercial,
-      controlaEstoque: d.controlaEstoque,
+      controlaEstoque: true,
       custoReferenciaSaldo: d.custoReferenciaSaldo,
     };
   });
@@ -251,7 +248,7 @@ async function reabrirPendente(id: string) {
         if (d.acao === 'vincular') d.precisaCustoRef = false;
       }
       if (salva.descricaoComercial) d.descricaoComercial = salva.descricaoComercial;
-      d.controlaEstoque = salva.controlaEstoque;
+      d.controlaEstoque = true;
     }
     conferencia.value = conf;
     notaPendenteId.value = conf.notaId;
@@ -476,15 +473,8 @@ async function baixarXml(id: string, nome: string) {
             <Label>Descrição comercial</Label>
             <Input v-model="decisoes[item.numeroItem]!.descricaoComercial" />
           </div>
-          <div class="flex items-center gap-2">
-            <Switch v-model="decisoes[item.numeroItem]!.controlaEstoque" />
-            <span class="text-sm">Controla estoque</span>
-          </div>
           <div
-            v-if="
-              decisoes[item.numeroItem]!.precisaCustoRef &&
-              decisoes[item.numeroItem]!.controlaEstoque
-            "
+            v-if="decisoes[item.numeroItem]!.precisaCustoRef"
             class="space-y-1.5"
           >
             <Label obrigatorio>Custo referência do saldo</Label>

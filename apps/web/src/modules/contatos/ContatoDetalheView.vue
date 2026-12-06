@@ -16,6 +16,8 @@ import {
   History,
   Paperclip,
   Wallet,
+  Users,
+  Handshake,
 } from 'lucide-vue-next';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
 import ModalConfirmacao from '@/components/compartilhados/ModalConfirmacao.vue';
@@ -51,6 +53,7 @@ const queryClient = useQueryClient();
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
 const veioParceiros = computed(() => rota.name === 'parceiro-detalhe');
+const vistaCliente = computed(() => !veioParceiros.value);
 const podeVerPagamentos = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.VER_PAGAMENTOS),
 );
@@ -58,9 +61,14 @@ const podeVerComissoes = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.VER_COMISSOES),
 );
 const ficha = computed(() => data.value?.fichaCliente);
+const ehParceiro = computed(() => Boolean(data.value?.ehParceiro));
+const ehCliente = computed(() => data.value?.ehCliente !== false);
+/** Extrato/comissões na vista de parceiro. */
 const mostrarParceria = computed(
-  () => auth.temModulo('parceiros') && (veioParceiros.value || Boolean(data.value?.ehParceiro)),
+  () => auth.temModulo('parceiros') && veioParceiros.value && ehParceiro.value,
 );
+const alterandoPapel = ref(false);
+const confirmarSoParceiro = ref(false);
 const extrato = computed(() => data.value?.extratoComissoes ?? []);
 const negociosAbertos = computed(() => data.value?.negociosAbertos ?? []);
 const ROTULO_STATUS: Record<string, string> = {
@@ -114,6 +122,42 @@ const dadosPersonalizados = computed(() =>
     ([, v]) => v !== null && v !== undefined && v !== '',
   ),
 );
+async function disponibilizarComoCliente() {
+  if (alterandoPapel.value) return;
+  alterandoPapel.value = true;
+  try {
+    if (!ehCliente.value) {
+      await servicoContatos.atualizar(id.value, { ehCliente: true });
+      await queryClient.invalidateQueries({ queryKey: ['contato', id.value] });
+      await queryClient.invalidateQueries({ queryKey: ['contatos'] });
+      sucesso('Parceiro também disponível como cliente.');
+    }
+    await router.push({ name: 'cliente-detalhe', params: { id: id.value } });
+  } catch (e) {
+    notificarErro(e);
+  } finally {
+    alterandoPapel.value = false;
+  }
+}
+function verEmParceiros() {
+  void router.push({ name: 'parceiro-detalhe', params: { id: id.value } });
+}
+async function voltarSoParceiro() {
+  if (alterandoPapel.value) return;
+  alterandoPapel.value = true;
+  try {
+    await servicoContatos.atualizar(id.value, { ehCliente: false });
+    await queryClient.invalidateQueries({ queryKey: ['contato', id.value] });
+    await queryClient.invalidateQueries({ queryKey: ['contatos'] });
+    sucesso('Voltou a ser só parceiro.');
+    confirmarSoParceiro.value = false;
+    await router.push({ name: 'parceiro-detalhe', params: { id: id.value } });
+  } catch (e) {
+    notificarErro(e);
+  } finally {
+    alterandoPapel.value = false;
+  }
+}
 async function excluir() {
   excluindo.value = true;
   try {
@@ -163,7 +207,8 @@ async function excluir() {
               <Badge v-if="contato.natureza" variante="dourado">
                 {{ contato.natureza === 'PJ' ? 'Pessoa jurídica' : 'Pessoa física' }} </Badge
               ><Badge v-else variante="dourado">{{ ROTULO_TIPO_CONTATO[contato.tipo] }}</Badge>
-              <Badge v-if="contato.ehParceiro" variante="neutro">Parceiro</Badge>
+              <Badge v-if="ehParceiro" variante="neutro">Parceiro</Badge>
+              <Badge v-if="ehCliente && veioParceiros" variante="info">Também cliente</Badge>
               <span
                 v-if="contato.nomeFantasia || contato.empresaNome"
                 class="text-sm text-texto-secundario"
@@ -173,8 +218,32 @@ async function excluir() {
             </div>
           </div>
         </div>
-        <div class="flex gap-2">
-          <Button variante="secundario" @click="negocioAberto = true">
+        <div class="flex flex-wrap gap-2">
+          <Button
+            v-if="veioParceiros && ehParceiro"
+            variante="secundario"
+            :disabled="alterandoPapel"
+            @click="disponibilizarComoCliente"
+          >
+            <Users class="size-4" />
+            {{ ehCliente ? 'Abrir como cliente' : 'Disponibilizar como cliente' }}
+          </Button>
+          <Button
+            v-if="vistaCliente && ehParceiro"
+            variante="secundario"
+            @click="verEmParceiros"
+          >
+            <Handshake class="size-4" /> Ver em Parceiros
+          </Button>
+          <Button
+            v-if="ehParceiro && ehCliente"
+            variante="contorno"
+            :disabled="alterandoPapel"
+            @click="confirmarSoParceiro = true"
+          >
+            Voltar a ser só parceiro
+          </Button>
+          <Button v-if="vistaCliente" variante="secundario" @click="negocioAberto = true">
             <Plus class="size-4" /> Novo negócio
           </Button>
           <Button variante="secundario" @click="formAberto = true">
@@ -188,7 +257,7 @@ async function excluir() {
 
       <div class="grid gap-4 lg:grid-cols-3">
         <div class="space-y-4 lg:col-span-2">
-          <Card v-if="ficha">
+          <Card v-if="vistaCliente && ficha">
             <CardHeader>
               <CardTitle class="flex items-center gap-2">
                 <ShoppingBag class="size-4 text-dourado-hover" />
@@ -233,7 +302,38 @@ async function excluir() {
             </CardContent>
           </Card>
 
-          <Card v-if="ficha">
+          <Card v-if="vistaCliente && auth.temModulo('parceiros')">
+            <CardHeader>
+              <CardTitle>Parceiros vinculados</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ul
+                v-if="contato.parceiros?.length"
+                class="divide-y divide-borda text-sm"
+              >
+                <li
+                  v-for="v in contato.parceiros"
+                  :key="v.parceiroId"
+                  class="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                >
+                  <RouterLink
+                    :to="`/app/parceiros/${v.parceiroId}`"
+                    class="font-medium hover:text-dourado-hover"
+                  >
+                    {{ v.parceiro?.nomeFantasia || v.parceiro?.nome || v.parceiroId }}
+                  </RouterLink>
+                  <span v-if="v.parceiro?.telefone" class="text-xs text-texto-secundario">
+                    {{ formatarTelefone(v.parceiro.telefone) }}
+                  </span>
+                </li>
+              </ul>
+              <p v-else class="text-sm text-texto-secundario">
+                Nenhum parceiro vinculado. Edite o cliente para adicionar.
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card v-if="vistaCliente && ficha">
             <CardHeader>
               <CardTitle class="flex items-center gap-2">
                 <History class="size-4 text-dourado-hover" />
@@ -309,7 +409,7 @@ async function excluir() {
             </CardContent>
           </Card>
 
-          <Card v-if="ficha">
+          <Card v-if="vistaCliente && ficha">
             <CardHeader>
               <CardTitle class="flex items-center gap-2">
                 <Paperclip class="size-4 text-dourado-hover" />
@@ -490,7 +590,7 @@ async function excluir() {
 
         <Card class="h-fit">
           <CardHeader>
-            <CardTitle>{{ 'Dados do cliente' }}</CardTitle>
+            <CardTitle>{{ veioParceiros ? 'Dados do parceiro' : 'Dados do cliente' }}</CardTitle>
           </CardHeader>
           <CardContent class="space-y-3 text-sm">
             <p class="flex items-center gap-2">
@@ -509,7 +609,9 @@ async function excluir() {
               {{ contato.ieIsento ? 'Isento' : contato.inscricaoEstadual || '—' }}
             </p>
             <template v-if="contato.logradouro || contato.cidade">
-              <p class="pt-1 text-xs font-medium text-texto">Endereço do cliente</p>
+              <p class="pt-1 text-xs font-medium text-texto">
+                {{ veioParceiros ? 'Endereço' : 'Endereço do cliente' }}
+              </p>
               <p class="text-texto-secundario">
                 {{
                   [
@@ -556,22 +658,12 @@ async function excluir() {
               >
                 <AjudaTermo termo="rt">RT</AjudaTermo> padrão: {{ Number(contato.rtPadrao) }}%
               </p>
-              <template v-if="podeVerPagamentos">
-                <p v-if="contato.chavePix" class="text-texto-secundario">
-                  Pix: {{ contato.chavePix }}
-                </p>
-                <p
-                  v-if="contato.banco || contato.agencia || contato.conta"
-                  class="text-texto-secundario"
-                >
-                  Banco:
-                  {{ [contato.banco, contato.agencia, contato.conta].filter(Boolean).join(' · ') }}
-                </p>
-                <p v-if="contato.titularNome" class="text-texto-secundario">
-                  Titular: {{ contato.titularNome }}
-                  <span v-if="contato.titularDocumento"> ({{ contato.titularDocumento }})</span>
-                </p>
-              </template>
+              <p
+                v-if="podeVerPagamentos && contato.chavePix"
+                class="text-texto-secundario"
+              >
+                Pix: {{ contato.chavePix }}
+              </p>
               <p
                 v-if="contato.observacoesParceria"
                 class="whitespace-pre-wrap text-texto-secundario"
@@ -587,16 +679,29 @@ async function excluir() {
       </div>
     </template>
 
-    <ContatoFormulario v-model="formAberto" :contato="contato" @salvo="refetch()" />
+    <ContatoFormulario
+      v-model="formAberto"
+      :contato="contato"
+      :marcar-parceiro="veioParceiros"
+      @salvo="refetch()"
+    />
     <OportunidadeFormulario v-if="contato" v-model="negocioAberto" :contato-id="contato.id" />
     <ModalConfirmacao
       v-model="confirmarExclusao"
-      :titulo="'Excluir cliente?'"
+      :titulo="veioParceiros ? 'Excluir parceiro?' : 'Excluir cliente?'"
       descricao="Esta ação não poderá ser desfeita."
       texto-confirmar="Excluir"
       perigo
       :carregando="excluindo"
       @confirmar="excluir"
+    />
+    <ModalConfirmacao
+      v-model="confirmarSoParceiro"
+      titulo="Voltar a ser só parceiro?"
+      descricao="Sai da lista de Clientes. Continua como parceiro e o histórico de negócios permanece."
+      texto-confirmar="Só parceiro"
+      :carregando="alterandoPapel"
+      @confirmar="voltarSoParceiro"
     />
   </div>
 </template>

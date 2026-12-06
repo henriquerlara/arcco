@@ -247,8 +247,8 @@ model Contato {
   id                  String          @id @default(uuid()) @db.Uuid
   empresaId           String          @db.Uuid
   nome                String
-  telefone            String
-  telefoneNormalizado String
+  telefone            String?
+  telefoneNormalizado String?
   email               String?
   tipo                TipoContato     @default(OUTRO)
   empresaNome         String?
@@ -274,6 +274,8 @@ model Contato {
   telefonesExtras     Json            @default("[]")
   /// Contatos da PJ: [{ nome, cargo, telefone, email }].
   pessoasEmpresa      Json            @default("[]")
+  /// Aparece na lista de clientes (parceiro pode ser também cliente).
+  ehCliente           Boolean         @default(true)
   /// Participação como parceiro comercial.
   ehParceiro          Boolean         @default(false)
   /// preenchidos com ehParceiro; preservados ao desmarcar.
@@ -296,6 +298,10 @@ model Contato {
   atividades            Atividade[]
   contatosObras         ContatoObra[]
   conversas             Conversa[]
+  /// Parceiros vinculados a este cliente (rede comercial).
+  parceirosDoCliente    ContatoParceiro[] @relation("ClienteTemParceiros")
+  /// Clientes em que este contato figura como parceiro.
+  clientesDoParceiro    ContatoParceiro[] @relation("ParceiroEmClientes")
 
   @@unique([empresaId, telefoneNormalizado])
   @@index([empresaId, nome])
@@ -303,8 +309,27 @@ model Contato {
   @@index([empresaId, natureza])
   @@index([empresaId, cidade])
   @@index([empresaId, ehParceiro])
+  @@index([empresaId, ehCliente])
   @@index([responsavelId])
   @@map("contatos")
+}
+
+/// Vínculos N:N entre cliente e parceiros (mesmo modelo Contato).
+model ContatoParceiro {
+  id         String   @id @default(uuid()) @db.Uuid
+  empresaId  String   @db.Uuid
+  clienteId  String   @db.Uuid
+  parceiroId String   @db.Uuid
+  criadoEm   DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  cliente  Contato @relation("ClienteTemParceiros", fields: [clienteId], references: [id], onDelete: Cascade)
+  parceiro Contato @relation("ParceiroEmClientes", fields: [parceiroId], references: [id], onDelete: Cascade)
+
+  @@unique([clienteId, parceiroId])
+  @@index([empresaId, parceiroId])
+  @@index([clienteId])
+  @@map("contato_parceiros")
 }
 
 model Obra {
@@ -665,6 +690,7 @@ model Fornecedor {
   atualizadoEm DateTime @updatedAt
 
   produtos     Produto[]
+  vinculosProduto ProdutoFornecedor[]
   notasEntrada NotaEntrada[]
 
   @@unique([empresaId, cnpj])
@@ -742,9 +768,9 @@ model Produto {
   codigoInterno      String?
   nomeFiscal         String?
   descricaoComercial String?
-  /// Código do item no catálogo do fornecedor (texto). Permanece além do vínculo opcional.
+  /// Código do fornecedor principal (espelho de `produto_fornecedores` com principal=true).
   codigoFornecedor   String?
-  /// Vínculo opcional ao fornecedor.
+  /// Fornecedor principal (espelho). Preferir `fornecedores` para a lista completa.
   fornecedorId       String?  @db.Uuid
   ean                String?
   cest               String?
@@ -759,6 +785,7 @@ model Produto {
   atualizadoEm       DateTime @updatedAt
 
   fornecedor       Fornecedor?           @relation(fields: [fornecedorId], references: [id], onDelete: SetNull)
+  fornecedores     ProdutoFornecedor[]
   itensOrcamento   ItemOrcamento[]
   itensPedido      ItemPedido[]
   movimentacoes    MovimentacaoEstoque[]
@@ -769,6 +796,26 @@ model Produto {
   @@index([empresaId, ativo])
   @@index([fornecedorId])
   @@map("produtos")
+}
+
+/// Vínculos N:N entre produto e fornecedores (código por emitente + principal para ST/lista).
+model ProdutoFornecedor {
+  id               String   @id @default(uuid()) @db.Uuid
+  empresaId        String   @db.Uuid
+  produtoId        String   @db.Uuid
+  fornecedorId     String   @db.Uuid
+  codigoFornecedor String?
+  principal        Boolean  @default(false)
+  criadoEm         DateTime @default(now())
+  atualizadoEm     DateTime @updatedAt
+
+  produto    Produto    @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+  fornecedor Fornecedor @relation(fields: [fornecedorId], references: [id], onDelete: Cascade)
+
+  @@unique([produtoId, fornecedorId])
+  @@index([empresaId, fornecedorId])
+  @@index([produtoId, principal])
+  @@map("produto_fornecedores")
 }
 
 model Orcamento {

@@ -733,7 +733,7 @@ export class OportunidadesService {
     if (!contatoId && dto.clienteMinimo) {
       const criado = await this.contatos.criar(empresaId, {
         nome: dto.clienteMinimo.nome,
-        telefone: dto.clienteMinimo.telefone,
+        telefone: dto.clienteMinimo.telefone ?? null,
         email: dto.clienteMinimo.email ?? undefined,
         natureza: dto.clienteMinimo.natureza ?? NaturezaPessoa.PF,
         tipo: TipoContato.OUTRO,

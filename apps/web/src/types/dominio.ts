@@ -63,6 +63,8 @@ export interface Produto {
   descricao?: string | null;
   unidade: string;
   ncm?: string | null;
+  cest?: string | null;
+  origemFiscal?: string | null;
   precoVenda: number;
   estoqueAtual: number;
   estoqueMinimo: number;
@@ -80,12 +82,29 @@ export interface Produto {
   margem?: number | null;
   custoMedio?: number | null;
   ultimoPreco?: number | null;
+  /** Saldo positivo × custo médio ponderado (só com VER_CUSTOS). */
+  valorEstoque?: number | null;
   precoSugerido?: number | null;
+  /** Fornecedor principal (espelho). */
   fornecedor?: {
     id: string;
     nome: string;
+    nomeCurto?: string | null;
     aliquotaSt?: number | null;
   } | null;
+  /** Lista completa de fornecedores do produto. */
+  fornecedores?: Array<{
+    fornecedorId: string;
+    codigoFornecedor?: string | null;
+    principal: boolean;
+    fornecedor?: {
+      id: string;
+      nome: string;
+      nomeCurto?: string | null;
+      aliquotaSt?: number | null;
+      ativo?: boolean;
+    } | null;
+  }>;
 }
 export interface Fornecedor {
   id: string;
@@ -110,6 +129,8 @@ export interface MovimentacaoEstoque {
   oportunidadeId?: string | null;
   observacao?: string | null;
   motivo?: string | null;
+  /** Custo unitário da entrada ou média ponderada na saída. */
+  precoUnitarioCusto?: number | null;
   usuarioId?: string | null;
   criadoEm: string;
 }
@@ -121,14 +142,13 @@ export interface ResumoEstoque {
   produtosCadastrados?: number;
   abaixoMinimo?: number;
   aComprar?: number;
-  sobEncomenda?: number;
 }
 export interface ProdutoEstoqueComercial extends Produto {
   descricaoComercial?: string | null;
   nomeFiscal?: string | null;
   codigoInterno?: string | null;
   ean?: string | null;
-  status: 'SOB_ENCOMENDA' | 'A_COMPRAR' | 'BAIXO' | 'OK';
+  status: 'A_COMPRAR' | 'BAIXO' | 'OK';
   fornecedor?: {
     id: string;
     nome: string;
@@ -137,24 +157,10 @@ export interface ProdutoEstoqueComercial extends Produto {
   } | null;
   custoMedio?: number | null;
   ultimoPreco?: number | null;
+  valorEstoque?: number | null;
   precoSugerido?: number | null;
   ipi?: number | null;
   margem?: number | null;
-}
-export interface GrupoListaCompra {
-  fornecedorId: string | null;
-  fornecedorNome: string;
-  fornecedorCnpj: string | null;
-  totalFaltante: number;
-  itens: Array<{
-    produtoId: string;
-    descricaoComercial: string;
-    codigoInterno: string | null;
-    codigoFornecedor: string | null;
-    unidade: string;
-    saldo: number;
-    quantidadeFaltante: number;
-  }>;
 }
 export interface MovimentacaoEstoqueGlobal extends MovimentacaoEstoque {
   produto?: {
@@ -278,7 +284,7 @@ export interface PessoaEmpresaContato {
 export interface Contato {
   id: string;
   nome: string;
-  telefone: string;
+  telefone?: string | null;
   email?: string | null;
   tipo: TipoContato;
   empresaNome?: string | null;
@@ -302,6 +308,8 @@ export interface Contato {
   uf?: string | null;
   telefonesExtras?: TelefoneExtraContato[];
   pessoasEmpresa?: PessoaEmpresaContato[];
+  /** Aparece na lista de Clientes. */
+  ehCliente?: boolean;
   ehParceiro?: boolean;
   tipoParceiro?: TipoParceiro | null;
   rtPadrao?: number | null;
@@ -312,6 +320,18 @@ export interface Contato {
   titularNome?: string | null;
   titularDocumento?: string | null;
   observacoesParceria?: string | null;
+  /** Parceiros vinculados a este cliente. */
+  parceiros?: Array<{
+    parceiroId: string;
+    parceiro?: {
+      id: string;
+      nome: string;
+      nomeFantasia?: string | null;
+      telefone?: string | null;
+      tipoParceiro?: TipoParceiro | null;
+      ehParceiro?: boolean;
+    } | null;
+  }>;
   totalOportunidades?: number;
   totalObras?: number;
   oportunidades?: Array<{

@@ -42,9 +42,18 @@ function validarDocumentoOpcional(valor: string | null | undefined): boolean {
   return false;
 }
 
+const telefoneContatoSchema = z
+  .string()
+  .optional()
+  .nullable()
+  .refine(
+    (v) => v == null || String(v).trim() === '' || String(v).replace(/\D/g, '').length >= 8,
+    'Informe um telefone válido',
+  );
+
 const contatoCamposBase = {
   nome: z.string().min(2, 'Informe o nome'),
-  telefone: z.string().min(8, 'Informe o telefone'),
+  telefone: telefoneContatoSchema,
   email: z.string().email().optional().or(z.literal('')),
   tipo: z.nativeEnum(TipoContato).default(TipoContato.OUTRO),
   empresaNome: z.string().optional(),
@@ -67,6 +76,8 @@ const contatoCamposBase = {
   uf: z.string().max(2).optional().nullable(),
   telefonesExtras: z.array(telefoneExtraSchema).optional(),
   pessoasEmpresa: z.array(pessoaEmpresaSchema).optional(),
+  /** Aparece em Clientes. Parceiro pode ter ehCliente true/false. */
+  ehCliente: z.boolean().optional(),
   /** Dados opcionais de parceria e pagamento. */
   ehParceiro: z.boolean().optional(),
   tipoParceiro: z.nativeEnum(TipoParceiro).optional().nullable(),
@@ -78,6 +89,15 @@ const contatoCamposBase = {
   titularNome: z.string().optional().nullable(),
   titularDocumento: z.string().optional().nullable(),
   observacoesParceria: z.string().optional().nullable(),
+  /** Parceiros vinculados a este cliente (rede comercial). */
+  parceiros: z
+    .array(
+      z.object({
+        parceiroId: z.string().uuid(),
+      }),
+    )
+    .max(100)
+    .optional(),
 };
 
 function refinarParceiro(
@@ -195,7 +215,7 @@ export const excluirEtapaSchema = z.object({
 
 const clienteMinimoSchema = z.object({
   nome: z.string().min(2, 'Informe o nome'),
-  telefone: z.string().min(8, 'Informe o telefone'),
+  telefone: telefoneContatoSchema,
   natureza: z.nativeEnum(NaturezaPessoa).optional(),
   email: z.string().email().optional().or(z.literal('')).nullable(),
 });
@@ -345,6 +365,14 @@ export const itemOrcamentoInputSchema = z.object({
   fornecedorId: z.string().uuid().optional().nullable(),
 });
 
+/** Vínculo produto ↔ fornecedor (código no emitente + flag de principal). */
+export const vinculoFornecedorProdutoSchema = z.object({
+  fornecedorId: z.string().uuid(),
+  codigoFornecedor: z.string().trim().max(120).optional().nullable(),
+  principal: z.boolean().optional().default(false),
+});
+export type VinculoFornecedorProdutoInput = z.infer<typeof vinculoFornecedorProdutoSchema>;
+
 export const criarProdutoSchema = z.object({
   sku: z.string().optional().nullable(),
   nome: z.string().min(2),
@@ -358,12 +386,20 @@ export const criarProdutoSchema = z.object({
   precoVenda: z.number().nonnegative().default(0),
   nomeFiscal: z.string().optional().nullable(),
   descricaoComercial: z.string().optional().nullable(),
+  /** @deprecated Preferir `fornecedores`. Mantido para compatibilidade. */
   codigoFornecedor: z.string().optional().nullable(),
+  /** @deprecated Preferir `fornecedores`. Mantido para compatibilidade. */
+  fornecedorId: z.string().uuid().optional().nullable(),
+  fornecedores: z.array(vinculoFornecedorProdutoSchema).max(50).optional(),
   ean: z.string().optional().nullable(),
   cest: z.string().optional().nullable(),
   origemFiscal: z.string().optional().nullable(),
+  /** IPI% do produto (ex.: lido do XML de entrada). */
+  ipi: z.number().nonnegative().max(100).optional().nullable(),
   /** Só na criação — vira a primeira movimentação ENTRADA. */
   saldoInicial: z.number().nonnegative().default(0),
+  /** Custo unitário de compra do saldo inicial (define custo médio e último preço). */
+  custoUnitarioInicial: z.number().nonnegative().optional().nullable(),
   estoqueMinimo: z.number().nonnegative().default(0),
   controlaEstoque: z.boolean().default(true),
   ativo: z.boolean().default(true),
@@ -382,12 +418,17 @@ export const atualizarProdutoSchema = z.object({
   precoVenda: z.number().nonnegative().optional(),
   nomeFiscal: z.string().optional().nullable(),
   descricaoComercial: z.string().optional().nullable(),
-  /** COMERCIAL — liga o produto a um fornecedor (ST% / lista de compra). */
+  /** @deprecated Preferir `fornecedores`. Mantido para compatibilidade. */
   fornecedorId: z.string().uuid().optional().nullable(),
+  /** @deprecated Preferir `fornecedores`. Mantido para compatibilidade. */
   codigoFornecedor: z.string().optional().nullable(),
+  /** Substitui a lista completa de vínculos do produto. */
+  fornecedores: z.array(vinculoFornecedorProdutoSchema).max(50).optional(),
   ean: z.string().optional().nullable(),
   cest: z.string().optional().nullable(),
   origemFiscal: z.string().optional().nullable(),
+  /** IPI% do produto (ex.: lido do XML de entrada). */
+  ipi: z.number().nonnegative().max(100).optional().nullable(),
   estoqueMinimo: z.number().nonnegative().optional(),
   controlaEstoque: z.boolean().optional(),
   ativo: z.boolean().optional(),

@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { Search, SlidersHorizontal, ChevronRight, Printer, Download } from 'lucide-vue-next';
+import {
+  Search,
+  SlidersHorizontal,
+  ChevronRight,
+  Plus,
+} from 'lucide-vue-next';
 import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
 import EstadoVazio from '@/components/compartilhados/EstadoVazio.vue';
@@ -10,10 +15,22 @@ import Skeleton from '@/components/compartilhados/Skeleton.vue';
 import Card from '@/components/ui/Card.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
+import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
+import Label from '@/components/ui/Label.vue';
+import Textarea from '@/components/ui/Textarea.vue';
+import MensagemErro from '@/components/ui/MensagemErro.vue';
+import AjudaTermo from '@/components/ui/AjudaTermo.vue';
 import { servicoProdutos, servicoFornecedores } from '@/services';
-import { formatarNumero, formatarMoeda, formatarDataHora } from '@/composables/formatadores';
+import {
+  formatarNumero,
+  formatarMoeda,
+  formatarDataHora,
+  parsearMoeda,
+} from '@/composables/formatadores';
 import { rotuloMovimentacaoEstoque } from '@/composables/rotulos';
+import { useNotificacao } from '@/composables/useNotificacao';
+import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import {
   PerfilUsuario,
@@ -22,26 +39,50 @@ import {
   STATUS_ESTOQUE_COMERCIAL_ROTULOS,
   TipoMovimentacaoEstoque,
 } from '@arcco/contratos';
-import type { ProdutoEstoqueComercial, GrupoListaCompra, MovimentacaoEstoqueGlobal } from '@/types';
-type Aba = 'produtos' | 'movimentacoes' | 'fornecedores' | 'lista-compra';
+import type { ProdutoEstoqueComercial, MovimentacaoEstoqueGlobal } from '@/types';
+type Aba = 'produtos' | 'movimentacoes';
 const queryClient = useQueryClient();
 const auth = useAutenticacaoStore();
 const rota = useRoute();
 const router = useRouter();
+const { notificarErro, sucesso } = useNotificacao();
 const podeVerCustos = computed(() => auth.temPermissaoComercial(PermissaoComercial.VER_CUSTOS));
+const podeEditarCatalogo = computed(() =>
+  auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR),
+);
 const podeAjustar = computed(
   () =>
-    auth.temPerfil(PerfilUsuario.PROPRIETARIO, PerfilUsuario.GESTOR, PerfilUsuario.VENDEDOR) &&
-    auth.temPermissaoComercial(PermissaoComercial.AJUSTAR_ESTOQUE),
+    podeEditarCatalogo.value && auth.temPermissaoComercial(PermissaoComercial.AJUSTAR_ESTOQUE),
 );
-const aba = ref<Aba>((rota.query.aba as Aba) || 'produtos');
+const abaQuery = rota.query.aba;
+const abaInicial: Aba =
+  abaQuery === 'movimentacoes' ? 'movimentacoes' : 'produtos';
+const aba = ref<Aba>(abaInicial);
 watch(aba, (v) => {
-  void router.replace({ query: { ...rota.query, aba: v === 'produtos' ? undefined : v } });
+  void router.replace({
+    query: {
+      ...rota.query,
+      aba: v === 'produtos' ? undefined : v,
+      ...(v !== 'produtos' ? { status: undefined } : {}),
+    },
+  });
 });
 const busca = ref('');
 const buscaDebounced = ref('');
-const statusFiltro = ref<string>('');
+const statusFiltro = ref<string>(
+  rota.query.aba === 'lista-compra'
+    ? StatusEstoqueComercial.A_COMPRAR
+    : typeof rota.query.status === 'string'
+      ? rota.query.status
+      : '',
+);
 const fornecedorFiltro = ref('');
+watch(statusFiltro, (v) => {
+  if (aba.value !== 'produtos') return;
+  void router.replace({
+    query: { ...rota.query, aba: undefined, status: v || undefined },
+  });
+});
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch(busca, (v) => {
   clearTimeout(timer);
@@ -71,6 +112,21 @@ const {
   enabled: computed(() => aba.value === 'produtos'),
 });
 const produtos = computed(() => (produtosData.value ?? []) as ProdutoEstoqueComercial[]);
+/** Soma dos valores dos itens da lista atual (acompanha busca/filtros). */
+const valorTotalEstoqueFiltrado = computed(() => {
+  if (!podeVerCustos.value) return null;
+  let soma = 0;
+  let temValor = false;
+  for (const p of produtos.value) {
+    if (p.valorEstoque == null || !Number.isFinite(p.valorEstoque)) continue;
+    soma += p.valorEstoque;
+    temValor = true;
+  }
+  return temValor ? Math.round(soma * 100) / 100 : null;
+});
+const temFiltroEstoque = computed(
+  () => Boolean(buscaDebounced.value || statusFiltro.value || fornecedorFiltro.value),
+);
 const { data: produtosFiltroMov } = useQuery({
   queryKey: ['estoque', 'comercial', 'filtro-mov'],
   queryFn: () => servicoProdutos.listarEstoque({}),
@@ -108,71 +164,77 @@ const {
   enabled: computed(() => aba.value === 'movimentacoes'),
 });
 const movimentacoes = computed(() => (movsData.value ?? []) as MovimentacaoEstoqueGlobal[]);
-const {
-  data: listaCompraData,
-  isLoading: carregandoLista,
-  refetch: refetchLista,
-} = useQuery({
-  queryKey: ['estoque', 'lista-compra'],
-  queryFn: () => servicoProdutos.listaCompra(),
-  enabled: computed(() => aba.value === 'lista-compra'),
-});
-const listaCompra = computed(() => (listaCompraData.value ?? []) as GrupoListaCompra[]);
 function varianteStatus(status: string) {
   if (status === 'A_COMPRAR') return 'erro' as const;
   if (status === 'BAIXO') return 'alerta' as const;
-  if (status === 'SOB_ENCOMENDA') return 'neutro' as const;
   return 'sucesso' as const;
-}
-function exportarGrupo(grupo: GrupoListaCompra) {
-  const linhas = [
-    ['Descricao', 'Codigo interno', 'Codigo fornecedor', 'Unidade', 'Saldo', 'Faltante'],
-    ...grupo.itens.map((i) => [
-      i.descricaoComercial,
-      i.codigoInterno ?? '',
-      i.codigoFornecedor ?? '',
-      i.unidade,
-      String(i.saldo),
-      String(i.quantidadeFaltante),
-    ]),
-  ];
-  const csv = linhas
-    .map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))
-    .join('\n');
-  const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `lista-compra-${grupo.fornecedorNome.replace(/\s+/g, '-').toLowerCase()}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-function imprimirGrupo(grupo: GrupoListaCompra) {
-  const win = window.open('', '_blank');
-  if (!win) return;
-  const linhas = grupo.itens
-    .map(
-      (i) =>
-        `<tr><td>${i.descricaoComercial}</td><td>${i.codigoInterno ?? ''}</td><td>${i.quantidadeFaltante} ${i.unidade}</td></tr>`,
-    )
-    .join('');
-  win.document.write(`<!doctype html><html><head><title>Lista ${grupo.fornecedorNome}</title>
-    <style>body{font-family:sans-serif;padding:24px} table{border-collapse:collapse;width:100%}
-    td,th{border:1px solid #ccc;padding:6px 8px;text-align:left}</style></head><body>
-    <h1>Lista de compra — ${grupo.fornecedorNome}</h1>
-    <table><thead><tr><th>Produto</th><th>Código</th><th>Faltante</th></tr></thead>
-    <tbody>${linhas}</tbody></table>
-    <p>Total faltante: ${grupo.totalFaltante}</p>
-    <script>window.print()<\/script></body></html>`);
-  win.document.close();
 }
 async function atualizarAba() {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: ['estoque'] }),
+    queryClient.invalidateQueries({ queryKey: ['produtos'] }),
     refetchProdutos(),
     refetchMovs(),
-    refetchLista(),
   ]);
+}
+
+const formAberto = ref(false);
+const salvando = ref(false);
+const errosNovo = criarErrosFormulario();
+const formNovo = reactive({
+  sku: '',
+  nome: '',
+  descricao: '',
+  unidade: 'un',
+  custoUnitarioInicial: null as number | null,
+  saldoInicial: 0,
+  estoqueMinimo: 0,
+});
+
+function abrirNovo() {
+  limparErros(errosNovo);
+  Object.assign(formNovo, {
+    sku: '',
+    nome: '',
+    descricao: '',
+    unidade: 'un',
+    custoUnitarioInicial: null,
+    saldoInicial: 0,
+    estoqueMinimo: 0,
+  });
+  formAberto.value = true;
+}
+
+function validarNovo(): boolean {
+  limparErros(errosNovo);
+  if (formNovo.nome.trim().length < 2) errosNovo.nome = 'Informe o nome';
+  return !temErros(errosNovo);
+}
+
+async function salvarNovo() {
+  if (!podeEditarCatalogo.value || !validarNovo()) return;
+  salvando.value = true;
+  try {
+    const criado = await servicoProdutos.criar({
+      sku: formNovo.sku || null,
+      nome: formNovo.nome,
+      descricao: formNovo.descricao || null,
+      unidade: formNovo.unidade || 'un',
+      saldoInicial: Number(formNovo.saldoInicial) || 0,
+      custoUnitarioInicial:
+        formNovo.custoUnitarioInicial != null ? Number(formNovo.custoUnitarioInicial) : null,
+      estoqueMinimo: Number(formNovo.estoqueMinimo) || 0,
+      ativo: true,
+    });
+    sucesso('Produto criado.');
+    formAberto.value = false;
+    await atualizarAba();
+    void router.push({ name: 'produto-detalhe', params: { id: criado.id }, query: { de: 'estoque' } });
+  } catch (e) {
+    notificarErro(e);
+  } finally {
+    salvando.value = false;
+  }
 }
 </script>
 
@@ -180,7 +242,7 @@ async function atualizarAba() {
   <div class="space-y-5">
     <CabecalhoPagina
       titulo="Estoque"
-      descricao="Produtos, movimentações, fornecedores e lista de compra."
+      descricao="Catálogo, saldo e movimentações."
     >
       <template #acoes>
         <RouterLink
@@ -192,10 +254,13 @@ async function atualizarAba() {
         >
           Importar XML
         </RouterLink>
+        <Button v-if="podeEditarCatalogo" @click="abrirNovo">
+          <Plus class="size-4" /> Novo produto
+        </Button>
       </template>
     </CabecalhoPagina>
 
-    <div class="grid gap-3 sm:grid-cols-4">
+    <div class="grid gap-3 sm:grid-cols-3">
       <Card class="p-4">
         <p class="text-xs text-texto-secundario">Cadastrados</p>
         <p class="mt-1 text-2xl font-semibold">
@@ -208,23 +273,30 @@ async function atualizarAba() {
           {{ formatarNumero(resumo?.abaixoMinimo ?? resumo?.criticos) }}
         </p>
       </Card>
-      <Card class="p-4">
+      <Card
+        interativo
+        class="cursor-pointer p-4 text-left"
+        role="button"
+        tabindex="0"
+        @click="
+          aba = 'produtos';
+          statusFiltro = StatusEstoqueComercial.A_COMPRAR;
+        "
+        @keydown.enter="
+          aba = 'produtos';
+          statusFiltro = StatusEstoqueComercial.A_COMPRAR;
+        "
+      >
         <p class="text-xs text-texto-secundario">A comprar</p>
         <p class="mt-1 text-2xl font-semibold text-erro">{{ formatarNumero(resumo?.aComprar) }}</p>
-      </Card>
-      <Card class="p-4">
-        <p class="text-xs text-texto-secundario">Sob encomenda</p>
-        <p class="mt-1 text-2xl font-semibold">{{ formatarNumero(resumo?.sobEncomenda) }}</p>
       </Card>
     </div>
 
     <div class="flex flex-wrap gap-1 border-b border-borda pb-px">
       <button
         v-for="item in [
-          { id: 'produtos', rotulo: 'Produtos e saldo' },
+          { id: 'produtos', rotulo: 'Catálogo e saldo' },
           { id: 'movimentacoes', rotulo: 'Movimentações' },
-          { id: 'fornecedores', rotulo: 'Fornecedores' },
-          { id: 'lista-compra', rotulo: 'Lista de compra' },
         ] as const"
         :key="item.id"
         type="button"
@@ -250,7 +322,7 @@ async function atualizarAba() {
           <Input
             v-model="busca"
             class="pl-9"
-            placeholder="Descrição comercial, fiscal, código interno, fornecedor ou EAN"
+            placeholder="Buscar por nome, SKU, código, fornecedor ou EAN"
           />
         </div>
         <select
@@ -288,19 +360,25 @@ async function atualizarAba() {
       <EstadoVazio
         v-else-if="produtos.length === 0"
         titulo="Nenhum produto"
-        descricao="Ajuste os filtros ou cadastre itens."
-      />
+        descricao="Ajuste os filtros ou cadastre o primeiro item do catálogo."
+      >
+        <template v-if="podeEditarCatalogo" #acao>
+          <Button @click="abrirNovo"><Plus class="size-4" /> Novo produto</Button>
+        </template>
+      </EstadoVazio>
       <div v-else class="overflow-x-auto rounded-md border border-borda">
-        <table class="w-full min-w-[720px] text-left text-sm">
+        <table class="w-full min-w-[780px] text-left text-sm">
           <thead class="border-b border-borda bg-marfim/60 text-xs uppercase text-texto-secundario">
             <tr>
               <th class="px-3 py-2 font-medium">Descrição</th>
-              <th class="px-3 py-2 font-medium">Fornecedor</th>
+              <th class="px-3 py-2 font-medium">Cód. interno</th>
+              <th class="px-3 py-2 font-medium">Cód. fornecedor</th>
+              <th class="px-3 py-2 font-medium">Fornecedores</th>
               <th class="px-3 py-2 font-medium">Saldo</th>
               <th class="px-3 py-2 font-medium">Mín.</th>
-              <th v-if="podeVerCustos" class="px-3 py-2 font-medium">Últ. preço</th>
+              <th v-if="podeVerCustos" class="px-3 py-2 font-medium">Últ. compra</th>
               <th v-if="podeVerCustos" class="px-3 py-2 font-medium">Custo médio</th>
-              <th v-if="podeVerCustos" class="px-3 py-2 font-medium">Sugerido</th>
+              <th v-if="podeVerCustos" class="px-3 py-2 font-medium">Valor em estoque</th>
               <th class="px-3 py-2 font-medium">Status</th>
               <th class="px-3 py-2 font-medium text-right">Ações</th>
             </tr>
@@ -315,13 +393,34 @@ async function atualizarAba() {
                 <RouterLink :to="`/app/produtos/${p.id}?de=estoque`" class="font-medium hover:underline">
                   {{ p.descricaoComercial || p.nome }}
                 </RouterLink>
-                <p class="text-xs text-texto-secundario">
-                  <span v-if="p.codigoInterno">{{ p.codigoInterno }}</span>
-                  <span v-if="p.nomeFiscal"> · {{ p.nomeFiscal }}</span>
+                <p v-if="p.nomeFiscal || p.sku" class="text-xs text-texto-secundario">
+                  <span v-if="p.sku">SKU {{ p.sku }}</span>
+                  <span v-if="p.sku && p.nomeFiscal"> · </span>
+                  <span v-if="p.nomeFiscal">{{ p.nomeFiscal }}</span>
                 </p>
               </td>
+              <td class="px-3 py-2 font-mono text-xs text-texto-secundario">
+                {{ p.codigoInterno || '—' }}
+              </td>
+              <td class="px-3 py-2 font-mono text-xs text-texto-secundario">
+                {{
+                  p.codigoFornecedor
+                    || p.fornecedores?.find((v) => v.principal)?.codigoFornecedor
+                    || p.fornecedores?.[0]?.codigoFornecedor
+                    || '—'
+                }}
+              </td>
               <td class="px-3 py-2 text-texto-secundario">
-                {{ p.fornecedor?.nomeCurto || p.fornecedor?.nome || '—' }}
+                <template v-if="p.fornecedor || (p.fornecedores && p.fornecedores.length)">
+                  {{ p.fornecedor?.nomeCurto || p.fornecedor?.nome || p.fornecedores?.[0]?.fornecedor?.nomeCurto || p.fornecedores?.[0]?.fornecedor?.nome || '—' }}
+                  <span
+                    v-if="(p.fornecedores?.length ?? 0) > 1"
+                    class="text-xs"
+                  >
+                    +{{ (p.fornecedores?.length ?? 1) - 1 }}
+                  </span>
+                </template>
+                <template v-else>—</template>
               </td>
               <td class="px-3 py-2 font-medium">
                 {{ formatarNumero(p.estoqueAtual) }}
@@ -335,7 +434,7 @@ async function atualizarAba() {
                 {{ p.custoMedio != null ? formatarMoeda(p.custoMedio) : '—' }}
               </td>
               <td v-if="podeVerCustos" class="px-3 py-2">
-                {{ p.precoSugerido != null ? formatarMoeda(p.precoSugerido) : '—' }}
+                {{ p.valorEstoque != null ? formatarMoeda(p.valorEstoque) : '—' }}
               </td>
               <td class="px-3 py-2">
                 <Badge :variante="varianteStatus(p.status)">
@@ -364,6 +463,22 @@ async function atualizarAba() {
             </tr>
           </tbody>
         </table>
+        <div
+          v-if="podeVerCustos"
+          class="flex flex-wrap items-baseline justify-between gap-2 border-t border-borda bg-marfim/40 px-3 py-3 text-sm"
+        >
+          <p class="text-texto-secundario">
+            {{ temFiltroEstoque ? 'Soma dos itens filtrados' : 'Soma de todos os itens' }}
+          </p>
+          <p class="text-base font-semibold text-texto">
+            Valor total do estoque:
+            {{
+              valorTotalEstoqueFiltrado != null
+                ? formatarMoeda(valorTotalEstoqueFiltrado)
+                : '—'
+            }}
+          </p>
+        </div>
       </div>
     </div>
     <div v-else-if="aba === 'movimentacoes'" class="space-y-3">
@@ -428,68 +543,54 @@ async function atualizarAba() {
         </table>
       </div>
     </div>
-    <div v-else-if="aba === 'fornecedores'">
-      <Card class="space-y-3 p-5">
-        <p class="text-sm text-texto-secundario">
-          O cadastro de fornecedores fica em Fornecedores. Use-o para atualizar os dados de compra.
-        </p>
-        <RouterLink
-          to="/app/fornecedores"
-          class="inline-flex items-center gap-1 text-sm font-semibold text-carvao underline"
-        >
-          Ir para Fornecedores <ChevronRight class="size-4" />
-        </RouterLink>
-      </Card>
-    </div>
-    <div v-else class="space-y-3">
-      <p class="text-sm text-texto-secundario">
-        Itens com saldo negativo. A quantidade faltante corresponde ao saldo necessário para atender
-        as vendas.
-      </p>
-      <div v-if="carregandoLista" class="space-y-2">
-        <Skeleton v-for="n in 3" :key="n" class="h-24" />
-      </div>
-      <EstadoVazio
-        v-else-if="listaCompra.length === 0"
-        titulo="Nada a comprar"
-        descricao="Não há produtos com saldo negativo."
-      />
-      <Card v-for="grupo in listaCompra" :key="grupo.fornecedorId ?? 'sem'" class="space-y-3 p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p class="font-medium">{{ grupo.fornecedorNome }}</p>
-            <p class="text-xs text-texto-secundario">
-              {{ grupo.itens.length }} item(ns) · faltante total
-              {{ formatarNumero(grupo.totalFaltante) }}
-            </p>
-          </div>
-          <div class="flex gap-2">
-            <Button variante="secundario" tamanho="sm" @click="imprimirGrupo(grupo)">
-              <Printer class="size-4" /> Imprimir
-            </Button>
-            <Button variante="secundario" tamanho="sm" @click="exportarGrupo(grupo)">
-              <Download class="size-4" /> Exportar
-            </Button>
-          </div>
+    <Dialog v-model="formAberto" titulo="Novo produto">
+      <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="salvarNovo">
+        <div class="space-y-1.5 sm:col-span-2">
+          <Label obrigatorio>Nome</Label>
+          <Input v-model="formNovo.nome" :invalido="!!errosNovo.nome" />
+          <MensagemErro :mensagem="errosNovo.nome" />
         </div>
-        <ul class="divide-y divide-borda text-sm">
-          <li
-            v-for="item in grupo.itens"
-            :key="item.produtoId"
-            class="flex justify-between gap-3 py-2"
-          >
-            <RouterLink :to="`/app/produtos/${item.produtoId}?de=estoque`" class="hover:underline">
-              {{ item.descricaoComercial }}
-              <span class="text-texto-secundario">{{
-                item.codigoInterno ? ` · ${item.codigoInterno}` : ''
-              }}</span>
-            </RouterLink>
-            <span class="shrink-0 font-medium text-erro">
-              {{ formatarNumero(item.quantidadeFaltante) }} {{ item.unidade }}
-            </span>
-          </li>
-        </ul>
-      </Card>
-    </div>
+        <div class="space-y-1.5">
+          <Label class="inline-flex items-center gap-1">
+            SKU <AjudaTermo termo="sku" />
+          </Label>
+          <Input v-model="formNovo.sku" />
+        </div>
+        <div class="space-y-1.5">
+          <Label>Unidade</Label>
+          <Input v-model="formNovo.unidade" />
+        </div>
+        <div class="space-y-1.5">
+          <Label>Estoque mínimo (alerta)</Label>
+          <Input v-model.number="formNovo.estoqueMinimo" type="number" min="0" step="1" />
+        </div>
+        <div class="space-y-1.5">
+          <Label>Saldo inicial</Label>
+          <Input v-model.number="formNovo.saldoInicial" type="number" min="0" step="1" />
+        </div>
+        <div v-if="podeVerCustos" class="space-y-1.5 sm:col-span-2">
+          <Label>Custo unitário de compra</Label>
+          <Input
+            :model-value="formNovo.custoUnitarioInicial ?? ''"
+            mascara="moeda"
+            placeholder="0,00"
+            @update:model-value="
+              (v) => (formNovo.custoUnitarioInicial = parsearMoeda(String(v)))
+            "
+          />
+          <p class="text-xs text-texto-secundario">
+            Com saldo inicial, define o custo médio ponderado e o último preço de compra.
+          </p>
+        </div>
+        <div class="space-y-1.5 sm:col-span-2">
+          <Label>Descrição</Label>
+          <Textarea v-model="formNovo.descricao" :rows="2" />
+        </div>
+        <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
+          <Button variante="secundario" type="button" @click="formAberto = false">Cancelar</Button>
+          <Button :carregando="salvando" type="submit">Criar e abrir</Button>
+        </div>
+      </form>
+    </Dialog>
   </div>
 </template>

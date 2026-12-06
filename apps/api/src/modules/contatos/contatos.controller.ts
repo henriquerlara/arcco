@@ -32,13 +32,23 @@ export class ContatosController {
     @Query('tipo') tipo?: string,
     @Query('natureza') natureza?: string,
     @Query('parceiro') parceiro?: string,
+    @Query('cliente') cliente?: string,
     @Query('cidade') cidade?: string,
     @Query('de') de?: string,
     @Query('ate') ate?: string,
   ) {
     return this.permissoes.filtrar(
       usuario,
-      this.servico.listar(empresaId, { ...query, tipo, natureza, parceiro, cidade, de, ate }),
+      this.servico.listar(empresaId, {
+        ...query,
+        tipo,
+        natureza,
+        parceiro,
+        cliente,
+        cidade,
+        de,
+        ate,
+      }),
     );
   }
 

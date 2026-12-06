@@ -106,7 +106,7 @@ const { data: homolog } = useQuery({
               emissão.
             </li>
             <li>Cadastre CNPJ/IE da empresa e endereço fiscal em Empresa.</li>
-            <li>Cadastre NCM nos produtos e CPF/CNPJ no cadastro do cliente.</li>
+            <li>Cadastre CPF/CNPJ no cliente. NCM pode vir da NF-e de entrada.</li>
             <li>
               Emita pelo pedido no detalhe do negócio ou acesse Fiscal → Pendentes de emissão.
             </li>

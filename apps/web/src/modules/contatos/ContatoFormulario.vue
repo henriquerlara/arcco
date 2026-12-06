@@ -19,15 +19,26 @@ import Textarea from '@/components/ui/Textarea.vue';
 import Select from '@/components/ui/Select.vue';
 import Button from '@/components/ui/Button.vue';
 import SeletorUsuario from '@/components/formularios/SeletorUsuario.vue';
+import SeletorContato from '@/components/formularios/SeletorContato.vue';
 import FormularioCamposPersonalizados from '@/components/formularios/FormularioCamposPersonalizados.vue';
 import MensagemErro from '@/components/ui/MensagemErro.vue';
 import { criarErrosFormulario, limparErros, temErros } from '@/composables/useErrosFormulario';
 import { useAutofillCep } from '@/composables/useCep';
+import { formatarTelefone } from '@/composables/formatadores';
 import { servicoContatos } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { useAutenticacaoStore } from '@/stores/autenticacao';
 import { ErroRequisicao } from '@/services/http';
 import AjudaTermo from '@/components/ui/AjudaTermo.vue';
+import { Plus, Trash2 } from 'lucide-vue-next';
+
+defineOptions({ name: 'ContatoFormulario' });
+
+type VinculoParceiroLocal = {
+  parceiroId: string;
+  nome: string;
+  telefone?: string | null;
+};
 const props = defineProps<{
   modelValue: boolean;
   contato?: Contato | null;
@@ -68,6 +79,8 @@ const aberto = computed({
   set: (v) => emit('update:modelValue', v),
 });
 const ehEdicao = computed(() => !!props.contato);
+/** Cadastro/edição pela área de parceiros. */
+const modoParceiro = computed(() => Boolean(props.marcarParceiro));
 const form = reactive({
   nome: '',
   telefone: '',
@@ -92,17 +105,13 @@ const form = reactive({
   uf: '',
   telefonesExtras: [] as string[],
   pessoasEmpresa: [] as PessoaEmpresaContato[],
-  ehParceiro: false,
   tipoParceiro: '' as string,
   rtPadrao: String(RT_PADRAO_PARCEIRO),
   chavePix: '',
-  banco: '',
-  agencia: '',
-  conta: '',
-  titularNome: '',
-  titularDocumento: '',
   observacoesParceria: '',
 });
+const parceirosVinculados = ref<VinculoParceiroLocal[]>([]);
+const novoParceiroId = ref<string | null>(null);
 const erros = criarErrosFormulario();
 const camposPersonalizadosRef = ref<InstanceType<typeof FormularioCamposPersonalizados> | null>(null);
 const { buscando: buscandoCep, reiniciar: reiniciarCep } = useAutofillCep(
@@ -142,27 +151,52 @@ watch(
     form.uf = c?.uf ?? '';
     form.telefonesExtras = (c?.telefonesExtras ?? []).map((t) => t.numero);
     form.pessoasEmpresa = (c?.pessoasEmpresa ?? []).map((p) => ({ ...p }));
-    form.ehParceiro = Boolean(c?.ehParceiro) || Boolean(props.marcarParceiro && !c);
     form.tipoParceiro = c?.tipoParceiro ?? '';
     form.rtPadrao = c?.rtPadrao != null ? String(c.rtPadrao) : String(RT_PADRAO_PARCEIRO);
     form.chavePix = c?.chavePix ?? '';
-    form.banco = c?.banco ?? '';
-    form.agencia = c?.agencia ?? '';
-    form.conta = c?.conta ?? '';
-    form.titularNome = c?.titularNome ?? '';
-    form.titularDocumento = c?.titularDocumento ?? '';
     form.observacoesParceria = c?.observacoesParceria ?? '';
+    parceirosVinculados.value = (c?.parceiros ?? []).map((v) => ({
+      parceiroId: v.parceiroId,
+      nome: v.parceiro?.nomeFantasia || v.parceiro?.nome || v.parceiroId,
+      telefone: v.parceiro?.telefone ?? null,
+    }));
+    novoParceiroId.value = null;
     duplicidade.value = null;
     limparErros(erros);
     reiniciarCep(form.cep);
   },
 );
+function adicionarParceiro(contato?: { id: string; nome: string; telefone?: string | null }) {
+  const id = contato?.id || novoParceiroId.value;
+  if (!id) return;
+  if (props.contato?.id && id === props.contato.id) {
+    erros.parceiros = 'O cliente não pode ser parceiro de si mesmo';
+    return;
+  }
+  if (parceirosVinculados.value.some((p) => p.parceiroId === id)) {
+    erros.parceiros = 'Parceiro já vinculado';
+    return;
+  }
+  limparErros(erros);
+  parceirosVinculados.value.push({
+    parceiroId: id,
+    nome: contato?.nome || 'Parceiro',
+    telefone: contato?.telefone ?? null,
+  });
+  novoParceiroId.value = null;
+}
+function removerParceiro(parceiroId: string) {
+  parceirosVinculados.value = parceirosVinculados.value.filter((p) => p.parceiroId !== parceiroId);
+}
 function validar(): boolean {
   limparErros(erros);
   if (form.nome.trim().length < 2) {
     erros.nome = form.natureza === NaturezaPessoa.PJ ? 'Informe a razão social' : 'Informe o nome';
   }
-  if (form.telefone.replace(/\D/g, '').length < 8) erros.telefone = 'Informe um telefone válido';
+  const digitosTel = form.telefone.replace(/\D/g, '');
+  if (digitosTel.length > 0 && digitosTel.length < 8) {
+    erros.telefone = 'Informe um telefone válido';
+  }
   const digitos = form.documento.replace(/\D/g, '');
   if (digitos) {
     if (digitos.length === 11 && !cpfValido(digitos)) erros.documento = 'CPF inválido';
@@ -175,20 +209,10 @@ function validar(): boolean {
       erros.documento = 'PJ deve usar CNPJ';
     }
   }
-  if (auth.temModulo('parceiros') && form.ehParceiro) {
+  if (modoParceiro.value) {
     if (!form.tipoParceiro) erros.tipoParceiro = 'Informe o tipo de parceiro';
     const rt = Number(String(form.rtPadrao).replace(',', '.'));
     if (Number.isNaN(rt) || rt < 0 || rt > 100) erros.rtPadrao = 'RT inválida (0 a 100)';
-    const digTitular = form.titularDocumento.replace(/\D/g, '');
-    if (digTitular) {
-      if (digTitular.length === 11 && !cpfValido(digTitular)) {
-        erros.titularDocumento = 'CPF do titular inválido';
-      } else if (digTitular.length === 14 && !cnpjValido(digTitular)) {
-        erros.titularDocumento = 'CNPJ do titular inválido';
-      } else if (digTitular.length !== 11 && digTitular.length !== 14) {
-        erros.titularDocumento = 'Documento do titular inválido';
-      }
-    }
   }
   camposPersonalizadosRef.value?.validar(erros);
   return !temErros(erros);
@@ -218,7 +242,7 @@ async function salvar() {
   try {
     const payload: Record<string, unknown> = {
       nome: form.nome,
-      telefone: form.telefone,
+      telefone: form.telefone.trim() || null,
       email: form.email || undefined,
       documento: form.documento || null,
       origem: form.origem || undefined,
@@ -257,8 +281,10 @@ async function salvar() {
         payload.pessoasEmpresa = [];
       }
       payload.tipo = form.natureza === NaturezaPessoa.PJ ? TipoContato.EMPRESA : TipoContato.OUTRO;
-      if (auth.temModulo('parceiros')) payload.ehParceiro = form.ehParceiro;
-      if (auth.temModulo('parceiros') && form.ehParceiro) {
+      if (modoParceiro.value) {
+        payload.ehParceiro = true;
+        // Novo parceiro começa só como parceiro; edição não mexe em ehCliente.
+        if (!ehEdicao.value) payload.ehCliente = false;
         payload.tipoParceiro = form.tipoParceiro;
         payload.observacoesParceria = form.observacoesParceria || null;
         if (podeVerComissoes.value) {
@@ -268,18 +294,32 @@ async function salvar() {
         }
         if (podeVerPagamentos.value) {
           payload.chavePix = form.chavePix || null;
-          payload.banco = form.banco || null;
-          payload.agencia = form.agencia || null;
-          payload.conta = form.conta || null;
-          payload.titularNome = form.titularNome || null;
-          payload.titularDocumento = form.titularDocumento || null;
+        }
+      } else {
+        // Cliente novo: cliente puro. Edição: não mexe nas flags de papel.
+        if (!ehEdicao.value) {
+          payload.ehParceiro = false;
+          payload.ehCliente = true;
+        }
+        if (auth.temModulo('parceiros')) {
+          payload.parceiros = parceirosVinculados.value.map((p) => ({
+            parceiroId: p.parceiroId,
+          }));
         }
       }
     }
     const salvo = ehEdicao.value
       ? await servicoContatos.atualizar(props.contato!.id, payload)
       : await servicoContatos.criar(payload);
-    sucesso(ehEdicao.value ? 'Cliente atualizado.' : 'Cliente criado.');
+    sucesso(
+      modoParceiro.value
+        ? ehEdicao.value
+          ? 'Parceiro atualizado.'
+          : 'Parceiro criado.'
+        : ehEdicao.value
+          ? 'Cliente atualizado.'
+          : 'Cliente criado.',
+    );
     await queryClient.invalidateQueries({ queryKey: ['contatos'] });
     emit('salvo', salvo);
     aberto.value = false;
@@ -313,11 +353,23 @@ async function salvar() {
 <template>
   <Dialog
     v-model="aberto"
-    :titulo="ehEdicao ? 'Editar cliente' : 'Novo cliente'"
-    :descricao="'Cadastro de cliente pessoa física ou jurídica.'"
+    :titulo="
+      modoParceiro
+        ? ehEdicao
+          ? 'Editar parceiro'
+          : 'Novo parceiro'
+        : ehEdicao
+          ? 'Editar cliente'
+          : 'Novo cliente'
+    "
+    :descricao="
+      modoParceiro
+        ? 'Cadastro de parceiro comercial com RT e dados de pagamento.'
+        : 'Cadastro de cliente pessoa física ou jurídica.'
+    "
     tamanho="lg"
   >
-    <form class="space-y-4" @submit.prevent="salvar">
+    <form class="space-y-5" @submit.prevent="salvar">
       <div
         v-if="duplicidade"
         class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
@@ -332,172 +384,197 @@ async function salvar() {
         </Button>
       </div>
 
-      <div class="grid gap-4 sm:grid-cols-2">
-        <div class="space-y-1.5 sm:col-span-2">
-          <Label for="contato-natureza" obrigatorio>Tipo</Label>
-          <Select id="contato-natureza" v-model="form.natureza" :opcoes="opcoesNatureza" />
-        </div>
-        <div class="space-y-1.5">
-          <Label for="contato-nome" obrigatorio>
-            {{ form.natureza === 'PJ' ? 'Razão social' : 'Nome' }}
-          </Label>
-          <Input
-            id="contato-nome"
-            v-model="form.nome"
-            :invalido="!!erros.nome"
-            autocomplete="name"
-          />
-          <MensagemErro :mensagem="erros.nome" />
-        </div>
-        <div class="space-y-1.5">
-          <Label for="contato-telefone" obrigatorio>Telefone</Label>
-          <Input
-            id="contato-telefone"
-            v-model="form.telefone"
-            mascara="telefone"
-            placeholder="(11) 90000-0000"
-            :invalido="!!erros.telefone"
-            autocomplete="tel"
-          />
-          <MensagemErro :mensagem="erros.telefone" />
-        </div>
-        <div v-if="form.natureza === 'PJ'" class="space-y-1.5">
-          <Label for="contato-fantasia">Nome fantasia</Label>
-          <Input id="contato-fantasia" v-model="form.nomeFantasia" autocomplete="organization" />
-        </div>
-        <div class="space-y-1.5">
-          <Label for="contato-documento">{{ form.natureza === 'PJ' ? 'CNPJ' : 'CPF' }}</Label>
-          <Input
-            id="contato-documento"
-            v-model="form.documento"
-            :mascara="form.natureza === 'PJ' ? 'cnpj' : 'cpf'"
-            :placeholder="form.natureza === 'PJ' ? '00.000.000/0000-00' : '000.000.000-00'"
-            :invalido="!!erros.documento"
-            autocomplete="off"
-          />
-          <MensagemErro :mensagem="erros.documento" />
-          <p class="text-xs text-texto-secundario">
-            Opcional no cadastro; obrigatório só na emissão de NF.
-          </p>
-        </div>
-        <div class="space-y-1.5">
-          <Label for="contato-email">E-mail</Label>
-          <Input id="contato-email" v-model="form.email" type="email" autocomplete="email" />
-        </div>
-        <div v-if="form.natureza === 'PJ'" class="space-y-1.5 sm:col-span-2">
-          <div class="flex items-center gap-3">
-            <Label for="contato-ie" class="inline-flex items-center gap-1">
-              Inscrição estadual <AjudaTermo termo="ie" />
-            </Label>
-            <label class="flex items-center gap-2 text-sm text-texto-secundario">
-              <input
-                id="contato-ie-isento"
-                v-model="form.ieIsento"
-                type="checkbox"
-                class="rounded border-borda"
-              />
-              Isento
-            </label>
+      <section class="space-y-3">
+        <p class="text-sm font-semibold text-texto">Identificação</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <Label for="contato-natureza" obrigatorio>Tipo</Label>
+            <Select id="contato-natureza" v-model="form.natureza" :opcoes="opcoesNatureza" />
           </div>
-          <Input
-            id="contato-ie"
-            v-model="form.inscricaoEstadual"
-            mascara="ie"
-            :disabled="form.ieIsento"
-            placeholder="Número da IE"
-          />
-        </div>
-        <div class="space-y-1.5">
-          <Label for="contato-origem">Chegou por</Label>
-          <Input id="contato-origem" v-model="form.origem" placeholder="Indicação, site…" />
-        </div>
-        <div class="space-y-1.5 sm:col-span-2">
-          <Label>Responsável</Label>
-          <SeletorUsuario
-            v-model="form.responsavelId"
-            incluir-vazio
-            rotulo-vazio="Sem responsável"
-          />
-        </div>
-
-        <div class="space-y-1.5 sm:col-span-2">
-          <Label for="contato-observacoes">Observações</Label>
-          <Textarea id="contato-observacoes" v-model="form.observacoes" />
-        </div>
-      </div>
-
-      <div v-if="auth.temModulo('parceiros')" class="space-y-3 border-t border-borda pt-4">
-        <label class="flex items-center gap-2 text-sm font-medium text-texto">
-          <input v-model="form.ehParceiro" type="checkbox" class="rounded border-borda" />
-          É parceiro
-        </label>
-        <template v-if="form.ehParceiro">
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div class="space-y-1.5">
-              <Label for="contato-tipo-parceiro" obrigatorio>Tipo de parceiro</Label>
-              <Select
-                id="contato-tipo-parceiro"
-                v-model="form.tipoParceiro"
-                :opcoes="[{ valor: '', rotulo: 'Selecione' }, ...opcoesTipoParceiro]"
-                :invalido="!!erros.tipoParceiro"
-              />
-              <MensagemErro :mensagem="erros.tipoParceiro" />
-            </div>
-            <div v-if="podeVerComissoes" class="space-y-1.5">
-              <Label for="contato-rt" obrigatorio class="inline-flex items-center gap-1">
-                RT padrão (%) <AjudaTermo termo="rt" />
+          <div class="space-y-1.5">
+            <Label for="contato-telefone">Telefone</Label>
+            <Input
+              id="contato-telefone"
+              v-model="form.telefone"
+              mascara="telefone"
+              placeholder="(11) 90000-0000"
+              :invalido="!!erros.telefone"
+              autocomplete="tel"
+            />
+            <MensagemErro :mensagem="erros.telefone" />
+          </div>
+          <div class="space-y-1.5 sm:col-span-2">
+            <Label for="contato-nome" obrigatorio>
+              {{ form.natureza === 'PJ' ? 'Razão social' : 'Nome' }}
+            </Label>
+            <Input
+              id="contato-nome"
+              v-model="form.nome"
+              :invalido="!!erros.nome"
+              autocomplete="name"
+            />
+            <MensagemErro :mensagem="erros.nome" />
+          </div>
+          <div v-if="form.natureza === 'PJ'" class="space-y-1.5">
+            <Label for="contato-fantasia">Nome fantasia</Label>
+            <Input id="contato-fantasia" v-model="form.nomeFantasia" autocomplete="organization" />
+          </div>
+          <div class="space-y-1.5" :class="form.natureza === 'PJ' ? '' : 'sm:col-span-2'">
+            <Label for="contato-documento">{{ form.natureza === 'PJ' ? 'CNPJ' : 'CPF' }}</Label>
+            <Input
+              id="contato-documento"
+              v-model="form.documento"
+              :mascara="form.natureza === 'PJ' ? 'cnpj' : 'cpf'"
+              :placeholder="form.natureza === 'PJ' ? '00.000.000/0000-00' : '000.000.000-00'"
+              :invalido="!!erros.documento"
+              autocomplete="off"
+            />
+            <MensagemErro :mensagem="erros.documento" />
+            <p class="text-xs text-texto-secundario">
+              Opcional no cadastro; obrigatório só na emissão de NF.
+            </p>
+          </div>
+          <div class="space-y-1.5">
+            <Label for="contato-email">E-mail</Label>
+            <Input id="contato-email" v-model="form.email" type="email" autocomplete="email" />
+          </div>
+          <div v-if="form.natureza === 'PJ'" class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-3">
+              <Label for="contato-ie" class="inline-flex items-center gap-1">
+                Inscrição estadual <AjudaTermo termo="ie" />
               </Label>
-              <Input id="contato-rt" v-model="form.rtPadrao" :invalido="!!erros.rtPadrao" />
-              <MensagemErro :mensagem="erros.rtPadrao" />
-              <p class="text-xs text-texto-secundario">
-                Percentual sugerido para novos parceiros. Ajuste conforme o acordo comercial.
+              <label class="flex items-center gap-2 text-sm text-texto-secundario">
+                <input
+                  id="contato-ie-isento"
+                  v-model="form.ieIsento"
+                  type="checkbox"
+                  class="rounded border-borda"
+                />
+                Isento
+              </label>
+            </div>
+            <Input
+              id="contato-ie"
+              v-model="form.inscricaoEstadual"
+              mascara="ie"
+              :disabled="form.ieIsento"
+              placeholder="Número da IE"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section v-if="modoParceiro" class="space-y-3 border-t border-borda pt-4">
+        <p class="text-sm font-semibold text-texto">Dados comerciais</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <Label for="contato-tipo-parceiro" obrigatorio>Tipo de parceiro</Label>
+            <Select
+              id="contato-tipo-parceiro"
+              v-model="form.tipoParceiro"
+              :opcoes="[{ valor: '', rotulo: 'Selecione' }, ...opcoesTipoParceiro]"
+              :invalido="!!erros.tipoParceiro"
+            />
+            <MensagemErro :mensagem="erros.tipoParceiro" />
+          </div>
+          <div v-if="podeVerComissoes" class="space-y-1.5">
+            <Label for="contato-rt" obrigatorio class="inline-flex items-center gap-1">
+              RT padrão (%) <AjudaTermo termo="rt" />
+            </Label>
+            <Input id="contato-rt" v-model="form.rtPadrao" :invalido="!!erros.rtPadrao" />
+            <MensagemErro :mensagem="erros.rtPadrao" />
+          </div>
+          <div v-if="podeVerPagamentos" class="space-y-1.5 sm:col-span-2">
+            <Label for="contato-pix">Chave Pix</Label>
+            <Input id="contato-pix" v-model="form.chavePix" autocomplete="off" />
+          </div>
+          <div class="space-y-1.5 sm:col-span-2">
+            <Label for="contato-obs-parceria">Observações da parceria</Label>
+            <Textarea id="contato-obs-parceria" v-model="form.observacoesParceria" :rows="2" />
+          </div>
+        </div>
+      </section>
+
+      <section class="space-y-3 border-t border-borda pt-4">
+        <p class="text-sm font-semibold text-texto">Relacionamento</p>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div class="space-y-1.5">
+            <Label for="contato-origem">Chegou por</Label>
+            <Input id="contato-origem" v-model="form.origem" placeholder="Indicação, site…" />
+          </div>
+          <div class="space-y-1.5">
+            <Label>Responsável</Label>
+            <SeletorUsuario
+              v-model="form.responsavelId"
+              incluir-vazio
+              rotulo-vazio="Sem responsável"
+            />
+          </div>
+          <div class="space-y-1.5 sm:col-span-2">
+            <Label for="contato-observacoes">Observações</Label>
+            <Textarea id="contato-observacoes" v-model="form.observacoes" :rows="2" />
+          </div>
+        </div>
+      </section>
+
+      <section
+        v-if="!modoParceiro && auth.temModulo('parceiros')"
+        class="space-y-3 border-t border-borda pt-4"
+      >
+        <div>
+          <p class="text-sm font-semibold text-texto">Parceiros deste cliente</p>
+          <p class="text-xs text-texto-secundario">Vincule parceiros já cadastrados.</p>
+        </div>
+        <ul
+          v-if="parceirosVinculados.length"
+          class="divide-y divide-borda rounded-md border border-borda"
+        >
+          <li
+            v-for="p in parceirosVinculados"
+            :key="p.parceiroId"
+            class="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+          >
+            <div class="min-w-0">
+              <p class="truncate font-medium text-texto">{{ p.nome }}</p>
+              <p v-if="p.telefone" class="text-xs text-texto-secundario">
+                {{ formatarTelefone(p.telefone) }}
               </p>
             </div>
-            <div v-if="podeVerPagamentos" class="space-y-1.5 sm:col-span-2">
-              <Label for="contato-pix">Chave Pix</Label>
-              <Input id="contato-pix" v-model="form.chavePix" autocomplete="off" />
-            </div>
-            <template v-if="podeVerPagamentos">
-              <div class="space-y-1.5">
-                <Label for="contato-banco">Banco</Label>
-                <Input id="contato-banco" v-model="form.banco" />
-              </div>
-              <div class="space-y-1.5">
-                <Label for="contato-agencia">Agência</Label>
-                <Input id="contato-agencia" v-model="form.agencia" mascara="ie" maxlength="6" />
-              </div>
-              <div class="space-y-1.5">
-                <Label for="contato-conta">Conta</Label>
-                <Input id="contato-conta" v-model="form.conta" mascara="ie" maxlength="20" />
-              </div>
-              <div class="space-y-1.5">
-                <Label for="contato-titular">Nome do titular</Label>
-                <Input id="contato-titular" v-model="form.titularNome" />
-              </div>
-              <div class="space-y-1.5 sm:col-span-2">
-                <Label for="contato-titular-doc">CPF/CNPJ do titular</Label>
-                <Input
-                  id="contato-titular-doc"
-                  v-model="form.titularDocumento"
-                  mascara="documento"
-                  :invalido="!!erros.titularDocumento"
-                  autocomplete="off"
-                />
-                <MensagemErro :mensagem="erros.titularDocumento" />
-              </div>
-            </template>
-            <div class="space-y-1.5 sm:col-span-2">
-              <Label for="contato-obs-parceria">Observações da parceria</Label>
-              <Textarea id="contato-obs-parceria" v-model="form.observacoesParceria" />
-            </div>
-          </div>
-        </template>
-      </div>
+            <Button
+              type="button"
+              variante="fantasma"
+              tamanho="icone-sm"
+              @click="removerParceiro(p.parceiroId)"
+            >
+              <Trash2 class="size-4" />
+            </Button>
+          </li>
+        </ul>
+        <p v-else class="rounded-md border border-dashed border-borda px-3 py-3 text-sm text-texto-secundario">
+          Nenhum parceiro vinculado.
+        </p>
+        <div class="space-y-1.5">
+          <Label>Buscar parceiro existente</Label>
+          <SeletorContato
+            v-model="novoParceiroId"
+            somente-parceiros
+            placeholder="Digite para buscar"
+            @selecionado="adicionarParceiro"
+          />
+        </div>
+        <MensagemErro :mensagem="erros.parceiros" />
+      </section>
 
-      <div class="space-y-3 border-t border-borda pt-4">
-        <p class="text-sm font-medium text-texto">Endereço do cliente</p>
-        <p class="text-xs text-texto-secundario">Independente do endereço da obra.</p>
-        <div class="grid gap-4 sm:grid-cols-6">
+      <section class="space-y-3 border-t border-borda pt-4">
+        <div>
+          <p class="text-sm font-semibold text-texto">
+            {{ modoParceiro ? 'Endereço' : 'Endereço do cliente' }}
+          </p>
+          <p v-if="!modoParceiro" class="text-xs text-texto-secundario">
+            Independente do endereço da obra.
+          </p>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-6">
           <div class="space-y-1.5 sm:col-span-2">
             <Label for="contato-cep">CEP</Label>
             <Input
@@ -534,14 +611,14 @@ async function salvar() {
             <Input id="contato-uf" v-model="form.uf" mascara="uf" placeholder="UF" />
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="space-y-3 border-t border-borda pt-4">
-        <div class="flex items-center justify-between">
-          <p class="text-sm font-medium text-texto">Telefones adicionais</p>
-          <Button type="button" variante="secundario" @click="adicionarTelefoneExtra"
-            >Adicionar</Button
-          >
+      <section class="space-y-3 border-t border-borda pt-4">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-sm font-semibold text-texto">Telefones adicionais</p>
+          <Button type="button" variante="secundario" tamanho="sm" @click="adicionarTelefoneExtra">
+            <Plus class="size-4" /> Adicionar
+          </Button>
         </div>
         <div v-for="(_, i) in form.telefonesExtras" :key="i" class="flex gap-2">
           <Input
@@ -549,16 +626,21 @@ async function salvar() {
             mascara="telefone"
             placeholder="(11) 90000-0000"
           />
-          <Button type="button" variante="secundario" @click="removerTelefoneExtra(i)"
-            >Remover</Button
-          >
+          <Button type="button" variante="secundario" @click="removerTelefoneExtra(i)">
+            Remover
+          </Button>
         </div>
-      </div>
+        <p v-if="!form.telefonesExtras.length" class="text-xs text-texto-secundario">
+          Opcional.
+        </p>
+      </section>
 
-      <div v-if="form.natureza === 'PJ'" class="space-y-3 border-t border-borda pt-4">
-        <div class="flex items-center justify-between">
-          <p class="text-sm font-medium text-texto">Contatos da empresa</p>
-          <Button type="button" variante="secundario" @click="adicionarPessoa">Adicionar</Button>
+      <section v-if="form.natureza === 'PJ'" class="space-y-3 border-t border-borda pt-4">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-sm font-semibold text-texto">Contatos da empresa</p>
+          <Button type="button" variante="secundario" tamanho="sm" @click="adicionarPessoa">
+            <Plus class="size-4" /> Adicionar
+          </Button>
         </div>
         <div
           v-for="(pessoa, i) in form.pessoasEmpresa"
@@ -573,16 +655,16 @@ async function salvar() {
             <Button type="button" variante="secundario" @click="removerPessoa(i)">Remover</Button>
           </div>
         </div>
-      </div>
+      </section>
 
-      <div class="border-t border-borda pt-4">
+      <section class="border-t border-borda pt-4">
         <FormularioCamposPersonalizados
           ref="camposPersonalizadosRef"
           entidade="CONTATO"
           v-model="form.dadosPersonalizados"
           :erros="erros"
         />
-      </div>
+      </section>
     </form>
 
     <template #rodape>

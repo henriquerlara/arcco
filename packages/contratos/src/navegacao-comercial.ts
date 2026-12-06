@@ -46,7 +46,6 @@ export function itensNavegacaoComercial(opcoes: {
   ];
   if (opcoes.podeCatalogo) {
     itens.push(
-      { id: 'produtos', rotulo: 'Produtos', rota: '/app/produtos' },
       { id: 'estoque', rotulo: 'Estoque', rota: '/app/estoque' },
       { id: 'fornecedores', rotulo: 'Fornecedores', rota: '/app/fornecedores' },
       { id: 'fiscal', rotulo: 'Fiscal', rota: '/app/fiscal' },

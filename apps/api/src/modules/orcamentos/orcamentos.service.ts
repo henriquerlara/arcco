@@ -1127,7 +1127,7 @@ export class OrcamentosService {
     for (const item of itens) {
       if (!item.produtoId) continue;
       const produto = item.produto ?? (await this.produtos.buscar(empresaId, item.produtoId));
-      if (!produto || !produto.controlaEstoque) continue;
+      if (!produto) continue;
       if (item.quantidade > produto.estoqueAtual) {
         avisos.push({
           produtoId: item.produtoId,

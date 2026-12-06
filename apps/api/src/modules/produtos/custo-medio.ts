@@ -40,11 +40,13 @@ export function precisaCustoReferenciaSaldo(
 }
 
 /**
- * Regra da seção 7.7 + decisão opção 3:
- * - saldoAnterior <= 0: média = preço da entrada
- * - média conhecida: média ponderada com essa média
+ * Custo médio ponderado pelas quantidades (não por pedido/NF).
+ * Ex.: 2 un a R$100 + 200 un a R$50 → (2×100 + 200×50) / 202.
+ *
+ * - saldoAnterior <= 0: unidades restantes passam a valer o preço desta entrada
+ * - saldo > 0 com média conhecida: pondera saldo×média + entrada×preço
  * - saldo > 0 e média nula: pondera com custoReferenciaSaldo (já validado pelo chamador)
- * Último preço acompanha o preço unitário da entrada.
+ * Último preço = preço unitário desta entrada de compra.
  */
 export function calcularCustoAposEntrada(entrada: EntradaCusto): ResultadoCustoEntrada {
   const preco = new Prisma.Decimal(entrada.precoUnitario);

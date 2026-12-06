@@ -7,13 +7,11 @@ import CabecalhoPagina from '@/components/layout/CabecalhoPagina.vue';
 import EstadoErro from '@/components/compartilhados/EstadoErro.vue';
 import EstadoVazio from '@/components/compartilhados/EstadoVazio.vue';
 import Skeleton from '@/components/compartilhados/Skeleton.vue';
-import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Textarea from '@/components/ui/Textarea.vue';
-import Switch from '@/components/ui/Switch.vue';
 import { servicoProdutos } from '@/services';
 import { useNotificacao } from '@/composables/useNotificacao';
 import { formatarMoeda, parsearMoeda } from '@/composables/formatadores';
@@ -51,12 +49,9 @@ const form = reactive({
   nome: '',
   descricao: '',
   unidade: 'un',
-  ncm: '',
   precoVenda: 0,
   saldoInicial: 0,
   estoqueMinimo: 0,
-  controlaEstoque: true,
-  ativo: true,
 });
 
 function abrirNovo() {
@@ -66,12 +61,9 @@ function abrirNovo() {
     nome: '',
     descricao: '',
     unidade: 'un',
-    ncm: '',
     precoVenda: 0,
     saldoInicial: 0,
     estoqueMinimo: 0,
-    controlaEstoque: true,
-    ativo: true,
   });
   formAberto.value = true;
 }
@@ -95,12 +87,10 @@ async function salvar() {
       nome: form.nome,
       descricao: form.descricao || null,
       unidade: form.unidade || 'un',
-      ncm: form.ncm.replace(/\D/g, '') || null,
       precoVenda: Number(form.precoVenda) || 0,
       saldoInicial: Number(form.saldoInicial) || 0,
       estoqueMinimo: Number(form.estoqueMinimo) || 0,
-      controlaEstoque: form.controlaEstoque,
-      ativo: form.ativo,
+      ativo: true,
     });
     sucesso('Produto criado.');
     await queryClient.invalidateQueries({ queryKey: ['produtos'] });
@@ -149,13 +139,11 @@ async function salvar() {
       >
         <div class="flex flex-wrap items-center gap-2">
           <p class="font-medium text-texto">{{ p.nome }}</p>
-          <Badge v-if="!p.ativo" variante="neutro">Inativo</Badge>
-          <Badge v-if="!p.controlaEstoque" variante="contorno">Sem estoque</Badge>
         </div>
         <p class="mt-1 text-sm text-texto-secundario">
           {{ p.sku ? `SKU ${p.sku} · ` : '' }}{{ formatarMoeda(p.precoVenda) }} / {{ p.unidade }}
         </p>
-        <p v-if="p.controlaEstoque" class="mt-1 text-xs text-texto-secundario">
+        <p class="mt-1 text-xs text-texto-secundario">
           Saldo {{ p.estoqueAtual }} · mínimo {{ p.estoqueMinimo }} {{ p.unidade }}
         </p>
       </button>
@@ -179,14 +167,7 @@ async function salvar() {
           <Input v-model="form.unidade" />
         </div>
         <div class="space-y-1.5">
-          <Label class="inline-flex items-center gap-1">
-            NCM <AjudaTermo termo="ncm" />
-          </Label>
-          <Input v-model="form.ncm" mascara="ncm" placeholder="0000.00.00" />
-          <p class="text-xs text-texto-secundario">Obrigatório para emitir NF-e.</p>
-        </div>
-        <div class="space-y-1.5">
-          <Label>Preço de venda</Label>
+          <Label>Preço de custo</Label>
           <Input
             :model-value="form.precoVenda"
             mascara="moeda"
@@ -196,11 +177,11 @@ async function salvar() {
         </div>
         <div class="space-y-1.5">
           <Label>Estoque mínimo (alerta)</Label>
-          <Input v-model.number="form.estoqueMinimo" type="number" min="0" step="0.01" />
+          <Input v-model.number="form.estoqueMinimo" type="number" min="0" step="1" />
         </div>
         <div class="space-y-1.5 sm:col-span-2">
           <Label>Saldo inicial</Label>
-          <Input v-model.number="form.saldoInicial" type="number" min="0" step="0.01" />
+          <Input v-model.number="form.saldoInicial" type="number" min="0" step="1" />
           <p class="text-xs text-texto-secundario">
             Vira a primeira entrada no extrato. Depois só altera na ficha do produto.
           </p>
@@ -208,14 +189,6 @@ async function salvar() {
         <div class="space-y-1.5 sm:col-span-2">
           <Label>Descrição</Label>
           <Textarea v-model="form.descricao" :rows="2" />
-        </div>
-        <div class="flex items-center gap-2">
-          <Switch v-model="form.controlaEstoque" />
-          <span class="text-sm">Controla estoque</span>
-        </div>
-        <div class="flex items-center gap-2">
-          <Switch v-model="form.ativo" />
-          <span class="text-sm">Ativo</span>
         </div>
         <div class="sm:col-span-2 flex justify-end gap-2 pt-2">
           <Button variante="secundario" type="button" @click="formAberto = false">Cancelar</Button>

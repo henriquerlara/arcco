@@ -31,6 +31,8 @@ type FiltrosListagem = PaginacaoQuery & {
   tipo?: string;
   natureza?: string;
   parceiro?: string;
+  /** true = só quem aparece em Clientes (ehCliente). */
+  cliente?: string;
   cidade?: string;
   /** período (ISO) das métricas de parceiros. */
   de?: string;
@@ -48,7 +50,7 @@ export type FiltrosComissoes = {
 type ContatoResumoDuplicidade = {
   id: string;
   nome: string;
-  telefone: string;
+  telefone: string | null;
   documento: string | null;
   natureza: NaturezaPessoa | null;
 };
@@ -174,7 +176,7 @@ export class ContatosService {
   private resumoDuplicidade(c: {
     id: string;
     nome: string;
-    telefone: string;
+    telefone: string | null;
     documento: string | null;
     natureza: NaturezaPessoa | null;
   }): ContatoResumoDuplicidade {
@@ -242,6 +244,11 @@ export class ContatosService {
         where.ehParceiro = true;
       } else if (query.parceiro === 'false' || query.parceiro === '0') {
         where.ehParceiro = false;
+      }
+      if (query.cliente === 'true' || query.cliente === '1') {
+        where.ehCliente = true;
+      } else if (query.cliente === 'false' || query.cliente === '0') {
+        where.ehCliente = false;
       }
       const cidade = query.cidade?.trim();
       if (cidade) {
@@ -486,11 +493,59 @@ export class ContatosService {
     };
   }
   /** Dados crus do contato (sem ficha) — usado por atualizar/remover. */
+  private async sincronizarParceiros(
+    tx: Prisma.TransactionClient,
+    empresaId: string,
+    clienteId: string,
+    vinculos: Array<{ parceiroId: string }>,
+  ) {
+    const ids = [
+      ...new Set(vinculos.map((v) => v.parceiroId).filter((id) => id && id !== clienteId)),
+    ];
+    if (ids.length) {
+      const encontrados = await tx.contato.findMany({
+        where: { empresaId, id: { in: ids }, ehParceiro: true },
+        select: { id: true },
+      });
+      if (encontrados.length !== ids.length) {
+        throw Erros.naoEncontrado(
+          'PARCEIRO_NAO_ENCONTRADO',
+          'Parceiro nao encontrado ou nao marcado como parceiro',
+        );
+      }
+    }
+    await tx.contatoParceiro.deleteMany({ where: { empresaId, clienteId } });
+    if (ids.length) {
+      await tx.contatoParceiro.createMany({
+        data: ids.map((parceiroId) => ({
+          empresaId,
+          clienteId,
+          parceiroId,
+        })),
+      });
+    }
+  }
+
   private async obterBase(empresaId: string, id: string) {
     const contato = await this.prisma.contato.findFirst({
       where: { id, empresaId },
       include: {
         contatosObras: { include: { obra: true } },
+        parceirosDoCliente: {
+          include: {
+            parceiro: {
+              select: {
+                id: true,
+                nome: true,
+                nomeFantasia: true,
+                telefone: true,
+                tipoParceiro: true,
+                ehParceiro: true,
+              },
+            },
+          },
+          orderBy: { criadoEm: 'asc' },
+        },
         _count: { select: { oportunidades: true, contatosObras: true } },
         oportunidades: {
           select: { id: true, codigo: true, titulo: true, etapaId: true, valorEstimado: true },
@@ -500,7 +555,7 @@ export class ContatosService {
       },
     });
     if (!contato) throw Erros.naoEncontrado('CONTATO_NAO_ENCONTRADO', 'Contato nao encontrado');
-    const { _count, contatosObras, ...resto } = contato;
+    const { _count, contatosObras, parceirosDoCliente, ...resto } = contato;
     let responsavel: {
       id: string;
       nome: string;
@@ -519,6 +574,10 @@ export class ContatosService {
         id: v.id,
         papel: v.papel,
         obra: v.obra,
+      })),
+      parceiros: parceirosDoCliente.map((v) => ({
+        parceiroId: v.parceiroId,
+        parceiro: v.parceiro,
       })),
       totalOportunidades: _count.oportunidades,
       totalObras: _count.contatosObras,
@@ -695,11 +754,23 @@ export class ContatosService {
       }));
     return { extratoComissoes, negociosAbertos };
   }
-  async criar(empresaId: string, dto: CriarContatoInput) {
-    const telefoneNormalizado = normalizarTelefone(dto.telefone);
+  private resolverTelefone(valor: string | null | undefined): {
+    telefone: string | null;
+    telefoneNormalizado: string | null;
+  } {
+    const bruto = valor?.trim() || '';
+    if (!bruto || !bruto.replace(/\D/g, '')) {
+      return { telefone: null, telefoneNormalizado: null };
+    }
+    const telefoneNormalizado = normalizarTelefone(bruto);
     if (!telefoneNormalizado) {
       throw Erros.invalido('TELEFONE_INVALIDO', 'Telefone invalido');
     }
+    return { telefone: bruto, telefoneNormalizado };
+  }
+
+  async criar(empresaId: string, dto: CriarContatoInput) {
+    const { telefone, telefoneNormalizado } = this.resolverTelefone(dto.telefone);
     const natureza = dto.natureza ?? null;
     if (!natureza) {
       throw Erros.invalido('NATUREZA_OBRIGATORIA', 'Informe se o cliente e PF ou PJ');
@@ -718,12 +789,13 @@ export class ContatosService {
     const ieIsento = Boolean(dto.ieIsento);
     const tipo =
       dto.tipo ?? (natureza === NaturezaPessoa.PJ ? TipoContato.EMPRESA : TipoContato.OUTRO);
-    return this.prisma.contato
-      .create({
+    const rtEmpresa = await this.rtEmpresa(empresaId);
+    const criado = await this.prisma.$transaction(async (tx) => {
+      const contato = await tx.contato.create({
         data: {
           empresaId,
           nome: dto.nome.trim(),
-          telefone: dto.telefone,
+          telefone,
           telefoneNormalizado,
           email: dto.email || null,
           tipo,
@@ -748,12 +820,15 @@ export class ContatosService {
           pessoasEmpresa:
             natureza === NaturezaPessoa.PJ ? this.mapearPessoasEmpresa(dto.pessoasEmpresa) : [],
           ehParceiro: Boolean(dto.ehParceiro),
+          // Parceiro puro começa fora de Clientes; cliente padrão entra na lista.
+          ehCliente:
+            dto.ehCliente !== undefined
+              ? Boolean(dto.ehCliente)
+              : !Boolean(dto.ehParceiro),
           ...(dto.ehParceiro
             ? {
                 tipoParceiro: dto.tipoParceiro ?? null,
-                rtPadrao: new Prisma.Decimal(
-                  this.rtPadraoInicial(dto, await this.rtEmpresa(empresaId)),
-                ),
+                rtPadrao: new Prisma.Decimal(this.rtPadraoInicial(dto, rtEmpresa)),
                 chavePix: dto.chavePix?.trim() || null,
                 banco: dto.banco?.trim() || null,
                 agencia: dto.agencia?.trim() || null,
@@ -764,8 +839,13 @@ export class ContatosService {
               }
             : {}),
         },
-      })
-      .then((c) => this.serializarContato(c as Record<string, unknown>));
+      });
+      if (dto.parceiros !== undefined) {
+        await this.sincronizarParceiros(tx, empresaId, contato.id, dto.parceiros);
+      }
+      return contato;
+    });
+    return this.obterBase(empresaId, criado.id);
   }
   async atualizar(empresaId: string, id: string, dto: AtualizarContatoInput) {
     const atual = await this.obterBase(empresaId, id);
@@ -778,14 +858,12 @@ export class ContatosService {
       observacoes: dto.observacoes,
       responsavelId: dto.responsavelId,
     };
-    let telefoneNormalizado: string | undefined;
-    if (dto.telefone) {
-      telefoneNormalizado = normalizarTelefone(dto.telefone) || undefined;
-      if (!telefoneNormalizado) {
-        throw Erros.invalido('TELEFONE_INVALIDO', 'Telefone invalido');
-      }
-      data.telefone = dto.telefone;
-      data.telefoneNormalizado = telefoneNormalizado;
+    let telefoneNormalizado: string | null | undefined;
+    if (dto.telefone !== undefined) {
+      const resolvido = this.resolverTelefone(dto.telefone);
+      telefoneNormalizado = resolvido.telefoneNormalizado;
+      data.telefone = resolvido.telefone;
+      data.telefoneNormalizado = resolvido.telefoneNormalizado;
     }
     const natureza =
       dto.natureza !== undefined ? dto.natureza : (atual.natureza as NaturezaPessoa | null);
@@ -827,6 +905,9 @@ export class ContatosService {
         data.pessoasEmpresa =
           natureza === NaturezaPessoa.PJ ? this.mapearPessoasEmpresa(dto.pessoasEmpresa) : [];
       }
+    }
+    if (dto.ehCliente !== undefined) {
+      data.ehCliente = dto.ehCliente;
     }
     if (dto.ehParceiro !== undefined) {
       data.ehParceiro = dto.ehParceiro;
@@ -873,6 +954,7 @@ export class ContatosService {
     ) {
       Object.assign(data, this.camposParceria(dto, { ativar: false, rtEmpresa }));
     }
+    const deixouDeSerParceiro = dto.ehParceiro === false && Boolean(atual.ehParceiro);
     if (dto.dadosPersonalizados !== undefined) {
       data.dadosPersonalizados = (await this.campos.validarPara(
         empresaId,
@@ -880,8 +962,17 @@ export class ContatosService {
         dto.dadosPersonalizados,
       )) as object;
     }
-    const atualizado = await this.prisma.contato.update({ where: { id }, data });
-    return this.serializarContato(atualizado as Record<string, unknown>);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.contato.update({ where: { id }, data });
+      if (deixouDeSerParceiro) {
+        // Sai da lista de parceiros: remove vínculos onde figurava como parceiro.
+        await tx.contatoParceiro.deleteMany({ where: { empresaId, parceiroId: id } });
+      }
+      if (dto.parceiros !== undefined) {
+        await this.sincronizarParceiros(tx, empresaId, id, dto.parceiros);
+      }
+    });
+    return this.obterBase(empresaId, id);
   }
   async remover(
     empresaId: string,

@@ -4,7 +4,6 @@ import type {
   MovimentacaoEstoque,
   MovimentacaoEstoqueGlobal,
   ResumoEstoque,
-  GrupoListaCompra,
   ProdutoEstoqueComercial,
 } from '@/types';
 import { desembrulhar, http } from './http';
@@ -56,16 +55,15 @@ export const servicoProdutos = {
       }),
     );
   },
-  async listaCompra(): Promise<GrupoListaCompra[]> {
-    return desembrulhar<GrupoListaCompra[]>(await http.get('/produtos/estoque/lista-compra'));
-  },
   async obter(id: string): Promise<Produto> {
     return desembrulhar<Produto>(await http.get(`/produtos/${id}`));
   },
   async movimentacoes(id: string): Promise<MovimentacaoEstoque[]> {
     return desembrulhar<MovimentacaoEstoque[]>(await http.get(`/produtos/${id}/movimentacoes`));
   },
-  async criar(dados: Partial<Produto> & { saldoInicial?: number }): Promise<Produto> {
+  async criar(
+    dados: Partial<Produto> & { saldoInicial?: number; custoUnitarioInicial?: number | null },
+  ): Promise<Produto> {
     return desembrulhar<Produto>(await http.post('/produtos', dados));
   },
   async atualizar(id: string, dados: Partial<Produto>): Promise<Produto> {
@@ -74,10 +72,16 @@ export const servicoProdutos = {
   async remover(id: string): Promise<void> {
     await http.delete(`/produtos/${id}`);
   },
-  async entrada(id: string, quantidade: number, observacao?: string): Promise<Produto> {
-    return desembrulhar<Produto>(
-      await http.post(`/produtos/${id}/entrada`, { quantidade, observacao }),
-    );
+  async entrada(
+    id: string,
+    dados: {
+      quantidade: number;
+      observacao?: string;
+      precoUnitarioCusto?: number;
+      custoReferenciaSaldo?: number;
+    },
+  ): Promise<Produto> {
+    return desembrulhar<Produto>(await http.post(`/produtos/${id}/entrada`, dados));
   },
   async ajuste(
     id: string,

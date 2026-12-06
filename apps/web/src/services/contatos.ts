@@ -10,6 +10,8 @@ export interface FiltrosContato extends ParametrosPaginacao {
   tipo?: string;
   natureza?: string;
   parceiro?: string;
+  /** true = só ehCliente (lista de Clientes). */
+  cliente?: string;
   cidade?: string;
   responsavelId?: string;
   /** período das métricas de parceiros (YYYY-MM-DD ou ISO). */

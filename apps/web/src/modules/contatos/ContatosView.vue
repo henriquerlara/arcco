@@ -65,7 +65,6 @@ const mostrarPeriodo = computed(
 const busca = ref('');
 const buscaDebounced = refDebounced(busca, 350);
 const natureza = ref('');
-const parceiro = ref('');
 const cidade = ref('');
 const pagina = ref(1);
 const formAberto = ref(false);
@@ -74,16 +73,13 @@ const opcoesNatureza = [
   { valor: NaturezaPessoa.PF, rotulo: 'Pessoa física' },
   { valor: NaturezaPessoa.PJ, rotulo: 'Pessoa jurídica' },
 ];
-const opcoesParceiro = [
-  { valor: '', rotulo: 'Todos' },
-  { valor: 'true', rotulo: 'Parceiros' },
-  { valor: 'false', rotulo: 'Não parceiros' },
-];
 const filtros = computed(() => ({
   busca: buscaDebounced.value || undefined,
   tipo: undefined,
   natureza: natureza.value || undefined,
-  parceiro: abaParceiros.value ? 'true' : parceiro.value || undefined,
+  /** Parceiros: ehParceiro. Clientes: ehCliente (parceiro pode estar nos dois). */
+  parceiro: abaParceiros.value ? 'true' : undefined,
+  cliente: abaParceiros.value ? undefined : 'true',
   cidade: cidade.value.trim() || undefined,
   de: mostrarPeriodo.value ? periodo.value.de : undefined,
   ate: mostrarPeriodo.value ? periodo.value.ate : undefined,
@@ -180,7 +176,6 @@ function rotuloTipo(contato: Contato): string {
       </div>
       <template v-if="!abaParceiros">
         <Select v-model="natureza" :opcoes="opcoesNatureza" class="sm:w-44" />
-        <Select v-model="parceiro" :opcoes="opcoesParceiro" class="sm:w-44" />
         <Input v-model="cidade" placeholder="Cidade" class="sm:w-40" /> </template
       ><template v-else>
         <Input v-model="cidade" placeholder="Cidade" class="sm:w-40" />
@@ -199,7 +194,7 @@ function rotuloTipo(contato: Contato): string {
       :titulo="abaParceiros ? 'Nenhum parceiro encontrado' : 'Nenhum cliente encontrado'"
       :descricao="
         abaParceiros
-          ? 'Marque um cliente como parceiro ou cadastre um novo.'
+          ? 'Cadastre o primeiro parceiro ou ajuste a busca.'
           : 'Cadastre o primeiro cliente ou ajuste a busca.'
       "
       :icone="abaParceiros ? Handshake : Users"
@@ -239,7 +234,18 @@ function rotuloTipo(contato: Contato): string {
       <template #celula-tipo="{ linha }">
         <div class="flex flex-wrap gap-1">
           <Badge variante="neutro">{{ rotuloTipo(linha as Contato) }}</Badge>
-          <Badge v-if="(linha as Contato).ehParceiro" variante="dourado">Parceiro</Badge>
+          <Badge
+            v-if="!abaParceiros && (linha as Contato).ehParceiro"
+            variante="dourado"
+          >
+            Parceiro
+          </Badge>
+          <Badge
+            v-if="abaParceiros && (linha as Contato).ehCliente !== false"
+            variante="info"
+          >
+            Também cliente
+          </Badge>
         </div>
       </template>
       <template #celula-telefone="{ linha }">

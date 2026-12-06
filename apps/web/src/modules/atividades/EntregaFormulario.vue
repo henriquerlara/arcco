@@ -35,7 +35,6 @@ const aberto = computed({
 const form = reactive({
   titulo: '',
   vencimento: '',
-  diaInteiro: false,
   periodoDia: '' as string,
   responsavelId: null as string | null,
   descricao: '',
@@ -50,7 +49,6 @@ const form = reactive({
   contatoLocalTelefone: '',
 });
 const opcoesPeriodo = [
-  { valor: '', rotulo: 'Horário informado' },
   { valor: 'MANHA', rotulo: 'Manhã' },
   { valor: 'TARDE', rotulo: 'Tarde' },
 ];
@@ -84,12 +82,12 @@ watch(
       form.entregaCidade = s.endereco.cidade ?? '';
       form.entregaUf = s.endereco.uf ?? '';
       reiniciarCep(form.entregaCep);
-      const agora = new Date();
-      agora.setMinutes(0, 0, 0);
-      agora.setHours(agora.getHours() + 1);
-      form.vencimento = agora.toISOString().slice(0, 16);
-      form.periodoDia = '';
-      form.diaInteiro = false;
+      const hoje = new Date();
+      const y = hoje.getFullYear();
+      const m = String(hoje.getMonth() + 1).padStart(2, '0');
+      const d = String(hoje.getDate()).padStart(2, '0');
+      form.vencimento = `${y}-${m}-${d}`;
+      form.periodoDia = 'MANHA';
       form.descricao = '';
     } catch (e) {
       notificarErro(e);
@@ -102,7 +100,8 @@ watch(
 function validar(): boolean {
   limparErros(erros);
   if (!form.titulo.trim()) erros.titulo = 'Informe o título da entrega';
-  if (!form.vencimento) erros.vencimento = 'Informe a data e o horário';
+  if (!form.vencimento) erros.vencimento = 'Informe a data';
+  if (!form.periodoDia) erros.periodoDia = 'Informe o período';
   return !temErros(erros);
 }
 async function salvar() {
@@ -114,13 +113,14 @@ async function salvar() {
       tipo: TipoAtividade.ENTREGA,
       titulo: form.titulo,
       descricao: form.descricao || undefined,
-      vencimento: new Date(form.vencimento),
+      // Meio-dia local evita virar o dia anterior em UTC.
+      vencimento: new Date(`${form.vencimento}T12:00:00`),
       responsavelId: form.responsavelId ?? undefined,
       pedidoId: props.pedidoId,
       oportunidadeId: sugestao.value.oportunidadeId,
       contatoId: sugestao.value.contatoId,
-      diaInteiro: form.diaInteiro,
-      periodoDia: form.periodoDia || null,
+      diaInteiro: true,
+      periodoDia: form.periodoDia,
       entregaCep: form.entregaCep || null,
       entregaLogradouro: form.entregaLogradouro || null,
       entregaNumero: form.entregaNumero || null,
@@ -159,13 +159,14 @@ async function salvar() {
       </div>
       <div class="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label obrigatorio>Data / horário</Label>
-          <Input v-model="form.vencimento" type="datetime-local" :invalido="!!erros.vencimento" />
+          <Label obrigatorio>Data</Label>
+          <Input v-model="form.vencimento" type="date" :invalido="!!erros.vencimento" />
           <MensagemErro :mensagem="erros.vencimento" />
         </div>
         <div>
-          <Label>Período</Label>
-          <Select v-model="form.periodoDia" :opcoes="opcoesPeriodo" />
+          <Label obrigatorio>Período</Label>
+          <Select v-model="form.periodoDia" :opcoes="opcoesPeriodo" :invalido="!!erros.periodoDia" />
+          <MensagemErro :mensagem="erros.periodoDia" />
         </div>
       </div>
       <div>

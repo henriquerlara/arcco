@@ -143,8 +143,20 @@ export class NotasEntradaService {
         const achado = await this.prisma.produto.findFirst({
           where: {
             empresaId,
-            fornecedorId: fornecedor.id,
-            codigoFornecedor: item.codigoProduto,
+            OR: [
+              {
+                fornecedorId: fornecedor.id,
+                codigoFornecedor: item.codigoProduto,
+              },
+              {
+                fornecedores: {
+                  some: {
+                    fornecedorId: fornecedor.id,
+                    codigoFornecedor: item.codigoProduto,
+                  },
+                },
+              },
+            ],
           },
         });
         if (achado) {
@@ -388,7 +400,17 @@ export class NotasEntradaService {
     }
     if (decisao?.acao === 'reconhecido' && item.codigoProduto) {
       const porCodigo = await tx.produto.findFirst({
-        where: { empresaId, fornecedorId, codigoFornecedor: item.codigoProduto },
+        where: {
+          empresaId,
+          OR: [
+            { fornecedorId, codigoFornecedor: item.codigoProduto },
+            {
+              fornecedores: {
+                some: { fornecedorId, codigoFornecedor: item.codigoProduto },
+              },
+            },
+          ],
+        },
         select: { id: true },
       });
       return porCodigo?.id ?? null;
@@ -450,25 +472,21 @@ export class NotasEntradaService {
         );
         const produto = await tx.produto.findFirstOrThrow({ where: { id: produtoId, empresaId } });
 
-        if (produto.controlaEstoque) {
-          await this.aplicarEntrada(
-            tx,
-            empresaId,
-            produto,
-            itemXml,
-            decisao.custoReferenciaSaldo ?? null,
-            ator.id,
-            nfe.chaveAcesso,
-          );
-        } else {
-          await this.atualizarCamposFiscaisSemEstoque(tx, produto, itemXml, decisao);
-        }
+        await this.aplicarEntrada(
+          tx,
+          empresaId,
+          produto,
+          itemXml,
+          decisao.custoReferenciaSaldo ?? null,
+          ator.id,
+          nfe.chaveAcesso,
+        );
 
         const itemNota = nota.itens.find((i) => i.numeroItem === itemXml.numeroItem);
         const dadosItem = {
           produtoId,
           descricao: decisao.descricaoComercial?.trim() || itemXml.descricao,
-          controlaEstoque: decisao.controlaEstoque ?? true,
+          controlaEstoque: true,
         };
         if (itemNota) {
           await tx.itemNotaEntrada.update({ where: { id: itemNota.id }, data: dadosItem });
@@ -591,19 +609,15 @@ export class NotasEntradaService {
             where: { id: produtoId, empresaId },
           });
 
-          if (produto.controlaEstoque) {
-            await this.aplicarEntrada(
-              tx,
-              empresaId,
-              produto,
-              itemXml,
-              decisao.custoReferenciaSaldo ?? null,
-              ator.id,
-              nfe.chaveAcesso,
-            );
-          } else {
-            await this.atualizarCamposFiscaisSemEstoque(tx, produto, itemXml, decisao);
-          }
+          await this.aplicarEntrada(
+            tx,
+            empresaId,
+            produto,
+            itemXml,
+            decisao.custoReferenciaSaldo ?? null,
+            ator.id,
+            nfe.chaveAcesso,
+          );
         }
 
         const nota = await tx.notaEntrada.create({
@@ -638,7 +652,7 @@ export class NotasEntradaService {
                   ncm: itemXml.ncm,
                   cest: itemXml.cest,
                   origemFiscal: itemXml.origemFiscal,
-                  controlaEstoque: decisao.controlaEstoque ?? true,
+                  controlaEstoque: true,
                 };
               }),
             },
@@ -754,6 +768,51 @@ export class NotasEntradaService {
     });
   }
 
+  /** Garante linha em produto_fornecedores e, se principal, espelha em produtos. */
+  private async garantirVinculoFornecedor(
+    tx: Prisma.TransactionClient,
+    empresaId: string,
+    produtoId: string,
+    fornecedorId: string,
+    codigoFornecedor: string | null,
+    tornarPrincipal: boolean,
+  ) {
+    const existente = await tx.produtoFornecedor.findUnique({
+      where: { produtoId_fornecedorId: { produtoId, fornecedorId } },
+    });
+    if (existente) {
+      await tx.produtoFornecedor.update({
+        where: { id: existente.id },
+        data: {
+          ...(codigoFornecedor && !existente.codigoFornecedor
+            ? { codigoFornecedor }
+            : {}),
+          ...(tornarPrincipal ? { principal: true } : {}),
+        },
+      });
+    } else {
+      const temPrincipal = await tx.produtoFornecedor.findFirst({
+        where: { produtoId, principal: true },
+        select: { id: true },
+      });
+      await tx.produtoFornecedor.create({
+        data: {
+          empresaId,
+          produtoId,
+          fornecedorId,
+          codigoFornecedor,
+          principal: tornarPrincipal || !temPrincipal,
+        },
+      });
+    }
+    if (tornarPrincipal) {
+      await tx.produtoFornecedor.updateMany({
+        where: { produtoId, fornecedorId: { not: fornecedorId } },
+        data: { principal: false },
+      });
+    }
+  }
+
   private async resolverProduto(
     tx: Prisma.TransactionClient,
     empresaId: string,
@@ -765,7 +824,17 @@ export class NotasEntradaService {
     if (decisao.acao === 'reconhecido' || (decisao.acao === 'vincular' && !decisao.produtoId)) {
       if (item.codigoProduto) {
         const porCodigo = await tx.produto.findFirst({
-          where: { empresaId, fornecedorId, codigoFornecedor: item.codigoProduto },
+          where: {
+            empresaId,
+            OR: [
+              { fornecedorId, codigoFornecedor: item.codigoProduto },
+              {
+                fornecedores: {
+                  some: { fornecedorId, codigoFornecedor: item.codigoProduto },
+                },
+              },
+            ],
+          },
         });
         if (porCodigo) return porCodigo.id;
       }
@@ -787,26 +856,30 @@ export class NotasEntradaService {
       if (!produto) {
         throw Erros.naoEncontrado('PRODUTO_NAO_ENCONTRADO', 'Produto nao encontrado');
       }
+      const codigoVinculo = item.codigoProduto || produto.codigoFornecedor || null;
       await tx.produto.update({
         where: { id: produto.id },
         data: {
           fornecedorId,
-          ...(produto.codigoFornecedor
-            ? {}
-            : { codigoFornecedor: item.codigoProduto || produto.codigoFornecedor }),
-          ...(decisao.controlaEstoque !== undefined
-            ? { controlaEstoque: decisao.controlaEstoque }
-            : {}),
+          ...(produto.codigoFornecedor ? {} : { codigoFornecedor: codigoVinculo }),
+          controlaEstoque: true,
           ...(decisao.descricaoComercial?.trim()
             ? { descricaoComercial: decisao.descricaoComercial.trim() }
             : {}),
         },
       });
+      await this.garantirVinculoFornecedor(
+        tx,
+        empresaId,
+        produto.id,
+        fornecedorId,
+        codigoVinculo,
+        true,
+      );
       return produto.id;
     }
 
     // criar
-    const controla = decisao.controlaEstoque ?? true;
     const descricaoComercial = decisao.descricaoComercial?.trim() || item.descricao;
     const criado = await tx.produto.create({
       data: {
@@ -824,8 +897,17 @@ export class NotasEntradaService {
         ipi: item.ipi,
         precoVenda: 0,
         estoqueAtual: 0,
-        controlaEstoque: controla,
+        controlaEstoque: true,
         ativo: true,
+      },
+    });
+    await tx.produtoFornecedor.create({
+      data: {
+        empresaId,
+        produtoId: criado.id,
+        fornecedorId,
+        codigoFornecedor: item.codigoProduto || null,
+        principal: true,
       },
     });
     const codigo = await this.proximoCodigoInterno(tx, empresaId);

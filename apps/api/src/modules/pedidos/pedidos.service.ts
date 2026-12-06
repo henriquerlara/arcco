@@ -1,10 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   ChaveEtapaSistema,
   apresentarChecklistPedido,
+  baseCalculoRtSobreVenda,
   FaseKanbanPedido,
+  lerPercentualBaseRtVenda,
   OrigemHistoricoEtapa,
+  PERCENTUAL_BASE_RT_VENDA_PADRAO,
   PermissaoComercial,
   StatusComissaoPedido,
   StatusNotaFiscal,
@@ -26,6 +29,7 @@ import {
   type paginacaoQuerySchema,
 } from '@arcco/contratos';
 import type { z } from 'zod';
+import { PlatformPrismaService } from '../../database/platform-prisma.service';
 import { PrismaService } from '../../database/prisma.service';
 import { Erros } from '../../common/erros/erros';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -74,7 +78,7 @@ const STATUS_ELEGIVEIS: StatusOrcamento[] = [
 const STATUS_SUBSTITUIVEIS: StatusOrcamento[] = STATUS_ELEGIVEIS;
 /**
  * estrutura + conversão operacional.
- * Base da RT = total do pedido.
+ * Base da RT = % da venda (empresa) × total do pedido.
  */
 @Injectable()
 export class PedidosService {
@@ -83,6 +87,7 @@ export class PedidosService {
     private readonly permissoes: PermissoesService,
     private readonly produtos: ProdutosService,
     private readonly auditoria: AuditoriaService,
+    @Optional() private readonly platform?: PlatformPrismaService,
   ) {}
   async listarPorOportunidade(empresaId: string, oportunidadeId: string) {
     const opp = await this.prisma.oportunidade.findFirst({
@@ -275,7 +280,8 @@ export class PedidosService {
       status: o.status,
       total: o.total,
     }));
-    const comissoes = this.preverComissoes(ctx.oportunidade, ctx.orcamento.total);
+    const pctBase = await this.percentualBaseRtVenda(empresaId);
+    const comissoes = this.preverComissoes(ctx.oportunidade, ctx.orcamento.total, pctBase);
     return {
       orcamento: {
         id: ctx.orcamento.id,
@@ -306,6 +312,7 @@ export class PedidosService {
         })),
       },
       outrosOrcamentosAbertos: outros,
+      percentualBaseRtVenda: pctBase,
       comissoes,
       /** Compat: primeira comissão (legado UI/testes). */
       comissao: comissoes[0] ?? null,
@@ -414,7 +421,8 @@ export class PedidosService {
           });
         }
         let comissaoId: string | null = null;
-        const prevComissoes = this.preverComissoes(ctx.oportunidade, pedido.total);
+        const pctBase = await this.percentualBaseRtVenda(empresaId);
+        const prevComissoes = this.preverComissoes(ctx.oportunidade, pedido.total, pctBase);
         for (const prev of prevComissoes) {
           const criada = await tx.comissaoPedido.create({
             data: {
@@ -921,12 +929,14 @@ export class PedidosService {
   }
   /**
    * Marca comissão paga e checklist, sem criar lançamento de extrato.
+   * Com comissaoId, paga só aquela linha; sem id, paga todas as A_PAGAR do pedido.
    */
   async marcarComissaoPaga(
     empresaId: string,
     pedidoId: string,
     ator: Ator,
     formaPagamento?: string | null,
+    comissaoId?: string | null,
   ) {
     const ctx = await this.permissoes.resolver({ ...ator, empresaId });
     if (!possuiPermissao(ctx, PermissaoComercial.VER_COMISSOES)) {
@@ -940,13 +950,23 @@ export class PedidosService {
       if (!comissoes.length) {
         throw Erros.naoEncontrado('COMISSAO_NAO_ENCONTRADA', 'Comissao nao encontrada');
       }
-      const aPagar = comissoes.filter((c) => c.status === StatusComissaoPedido.A_PAGAR);
-      const canceladas = comissoes.filter((c) => c.status === StatusComissaoPedido.CANCELADA);
-      if (!aPagar.length) {
-        if (canceladas.length === comissoes.length) {
+      let aPagar = comissoes.filter((c) => c.status === StatusComissaoPedido.A_PAGAR);
+      if (comissaoId) {
+        const alvo = comissoes.find((c) => c.id === comissaoId);
+        if (!alvo) {
+          throw Erros.naoEncontrado('COMISSAO_NAO_ENCONTRADA', 'Comissao nao encontrada');
+        }
+        if (alvo.status === StatusComissaoPedido.CANCELADA) {
           throw Erros.invalido('COMISSAO_CANCELADA', 'Comissao cancelada');
         }
-        // Idempotente: todas já pagas.
+        aPagar = alvo.status === StatusComissaoPedido.A_PAGAR ? [alvo] : [];
+      }
+      const canceladas = comissoes.filter((c) => c.status === StatusComissaoPedido.CANCELADA);
+      if (!aPagar.length) {
+        if (!comissaoId && canceladas.length === comissoes.length) {
+          throw Erros.invalido('COMISSAO_CANCELADA', 'Comissao cancelada');
+        }
+        // Idempotente: já pagas (ou a linha pedida já estava paga).
         const atual = await tx.pedido.findFirstOrThrow({
           where: { id: pedidoId, empresaId },
           include: INCLUDE_COMPLETO,
@@ -1114,22 +1134,31 @@ export class PedidosService {
     }> = [];
     for (const p of produtos) {
       const qtd = qtdPorProduto.get(p.id) ?? 0;
-      const saldoPrevisto = p.controlaEstoque ? p.estoqueAtual - qtd : p.estoqueAtual;
+      const saldoPrevisto = p.estoqueAtual - qtd;
       porProduto.set(p.id, {
         saldoAtual: p.estoqueAtual,
         saldoPrevisto,
-        controlaEstoque: p.controlaEstoque,
+        controlaEstoque: true,
         nome: p.nome,
       });
-      if (p.controlaEstoque && saldoPrevisto < 0) {
+      if (saldoPrevisto < 0) {
         negativos.push({ produtoId: p.id, nome: p.nome, saldoPrevisto });
       }
     }
     return { porProduto, negativos };
   }
+  private async percentualBaseRtVenda(empresaId: string): Promise<number> {
+    const emp = this.platform?.empresa
+      ? await this.platform.empresa.findUnique({
+          where: { id: empresaId },
+          select: { configuracoes: true },
+        })
+      : null;
+    return lerPercentualBaseRtVenda(emp?.configuracoes);
+  }
   /**
-   * Base = TOTAL_PEDIDO (P1 / ). RT% = rtNegocio snapshot, não rtPadrao atual.
-   * Até 2 linhas (parceiro + parceiro2).
+   * Base = % da venda (empresa) sobre o total do pedido.
+   * RT% = rtNegocio snapshot, não rtPadrao atual. Até 2 linhas (parceiro + parceiro2).
    */
   private preverComissoes(
     oportunidade: {
@@ -1139,8 +1168,11 @@ export class PedidosService {
       rtNegocio2?: Prisma.Decimal | number | null;
     },
     totalPedido: number,
+    percentualBaseRtVenda: number = PERCENTUAL_BASE_RT_VENDA_PADRAO,
   ) {
-    const base = arredondarDinheiro(totalPedido);
+    const base = arredondarDinheiro(
+      baseCalculoRtSobreVenda(totalPedido, percentualBaseRtVenda),
+    );
     const linhas: Array<{
       parceiroId: string;
       rtPercentual: number;
@@ -1148,6 +1180,7 @@ export class PedidosService {
       valorComissao: number;
       status: typeof StatusComissaoPedido.A_PAGAR;
       baseOrigem: 'TOTAL_PEDIDO';
+      percentualBaseRtVenda: number;
     }> = [];
     const slots: Array<{
       id: string | null | undefined;
@@ -1167,6 +1200,7 @@ export class PedidosService {
         valorComissao: arredondarDinheiro((base * rt) / 100),
         status: StatusComissaoPedido.A_PAGAR,
         baseOrigem: 'TOTAL_PEDIDO',
+        percentualBaseRtVenda,
       });
     }
     return linhas;

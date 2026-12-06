@@ -179,7 +179,7 @@ async function confirmar() {
               <span>{{ formatarMoeda(item.totalLinha) }}</span>
             </div>
             <p
-              v-if="item.controlaEstoque && item.negativoPrevisto"
+              v-if="item.produtoId && item.negativoPrevisto"
               class="mt-0.5 text-xs text-alerta"
             >
               Saldo previsto {{ item.saldoPrevisto }} (negativo permitido)
@@ -189,9 +189,6 @@ async function confirmar() {
               class="mt-0.5 text-xs text-texto-secundario"
             >
               Item avulso — sem baixa
-            </p>
-            <p v-else-if="!item.controlaEstoque" class="mt-0.5 text-xs text-texto-secundario">
-              Sem controle de estoque — sem baixa
             </p>
           </li>
         </ul>
@@ -264,11 +261,20 @@ async function confirmar() {
               ? [preview.comissao]
               : []"
           :key="i"
-          class="rounded border border-borda p-2 text-sm"
+          class="space-y-1 rounded border border-borda p-2 text-sm"
         >
-          Comissão {{ (preview.comissoes?.length ?? 0) > 1 ? i + 1 : '' }} prevista (RT
-          {{ c.rtPercentual }}% sobre total):
-          {{ formatarMoeda(c.valorComissao) }}
+          <p>
+            Comissão {{ (preview.comissoes?.length ?? 0) > 1 ? i + 1 : '' }} prevista (RT
+            {{ c.rtPercentual }}%):
+            {{ formatarMoeda(c.valorComissao) }}
+          </p>
+          <p class="text-xs text-texto-secundario">
+            RT sobre
+            {{
+              c.percentualBaseRtVenda ?? preview.percentualBaseRtVenda ?? 100
+            }}% da venda (base da empresa ·
+            {{ formatarMoeda(c.baseCalculo) }}) — não editável no orçamento.
+          </p>
         </div>
       </div>
       <div v-else-if="passo === 3" class="space-y-3">

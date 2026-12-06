@@ -75,7 +75,7 @@ export class FornecedoresService {
         telefone: dto.telefone?.replace(/\D/g, '') || null,
         email: dto.email?.trim() || null,
         observacoes: dto.observacoes?.trim() || null,
-        ativo: dto.ativo ?? true,
+        ativo: true,
       },
     });
     return this.normalizar(criado);
@@ -110,7 +110,7 @@ export class FornecedoresService {
             dto.telefone === undefined ? undefined : dto.telefone?.replace(/\D/g, '') || null,
           email: dto.email === undefined ? undefined : dto.email?.trim() || null,
           observacoes: dto.observacoes === undefined ? undefined : dto.observacoes?.trim() || null,
-          ativo: dto.ativo,
+          ativo: true,
         },
       });
       if (stMudou) {
@@ -132,8 +132,11 @@ export class FornecedoresService {
 
   async remover(empresaId: string, id: string) {
     await this.obter(empresaId, id);
-    const vinculados = await this.prisma.produto.count({ where: { empresaId, fornecedorId: id } });
-    if (vinculados > 0) {
+    const [espelho, vinculos] = await Promise.all([
+      this.prisma.produto.count({ where: { empresaId, fornecedorId: id } }),
+      this.prisma.produtoFornecedor.count({ where: { empresaId, fornecedorId: id } }),
+    ]);
+    if (espelho > 0 || vinculos > 0) {
       throw Erros.conflito(
         'FORNECEDOR_EM_USO',
         'Nao e possivel excluir fornecedor vinculado a produtos',
@@ -155,9 +158,23 @@ export class FornecedoresService {
         throw Erros.naoEncontrado('FORNECEDOR_NAO_ENCONTRADO', 'Fornecedor nao encontrado');
       }
     }
-    const atualizado = await this.prisma.produto.update({
-      where: { id: produtoId },
-      data: { fornecedorId },
+    const atualizado = await this.prisma.$transaction(async (tx) => {
+      await tx.produtoFornecedor.deleteMany({ where: { empresaId, produtoId } });
+      if (fornecedorId) {
+        await tx.produtoFornecedor.create({
+          data: {
+            empresaId,
+            produtoId,
+            fornecedorId,
+            codigoFornecedor: produto.codigoFornecedor,
+            principal: true,
+          },
+        });
+      }
+      return tx.produto.update({
+        where: { id: produtoId },
+        data: { fornecedorId },
+      });
     });
     return {
       id: atualizado.id,

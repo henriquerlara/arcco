@@ -915,6 +915,7 @@ async function excluir() {
               :oportunidade-id="op.id"
               :codigo-pedido="op.codigo"
               :pode-enviar="emEtapaOrcamento || emNegociacao"
+              :parceiros-rt="linhasParceiros"
               @atualizado="refetch()"
             />
           </div>

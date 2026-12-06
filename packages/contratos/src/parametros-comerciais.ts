@@ -27,6 +27,9 @@ import {
 
 export const CONFIG_RT_PADRAO_PARCEIRO = 'rtPadraoParceiro';
 export const CONFIG_BASE_RT_COMISSAO = 'baseRtComissao';
+/** % do total da venda sobre o qual o RT do parceiro é aplicado (ex.: 92). */
+export const CONFIG_PERCENTUAL_BASE_RT_VENDA = 'percentualBaseRtVenda';
+export const PERCENTUAL_BASE_RT_VENDA_PADRAO = 100;
 export const CONFIG_MARGEM_PADRAO_GLOBAL = 'margemPadraoGlobal';
 export const CONFIG_VALIDADE_ORCAMENTO_DIAS = 'validadeOrcamentoDias';
 export const CONFIG_DESCONTO_MAXIMO_PERCENTUAL = 'descontoMaximoPercentual';
@@ -56,6 +59,11 @@ export type ParametrosComerciais = {
   diasChecklistPendente: number;
   rtPadraoParceiro: number;
   baseRtComissao: BaseRtComissao;
+  /**
+   * Fatia do total do pedido usada como base do RT (empresa inteira).
+   * Ex.: 92 → comissão = total × 0,92 × (RT% / 100).
+   */
+  percentualBaseRtVenda: number;
   /** null = não aplicar margem global (P6). */
   margemPadraoGlobal: number | null;
   /** null = sem validade automática (P6). */
@@ -127,6 +135,23 @@ export function lerBaseRtComissao(configuracoes: unknown): BaseRtComissao {
   return BaseRtComissao.TOTAL_PEDIDO;
 }
 
+export function lerPercentualBaseRtVenda(configuracoes: unknown): number {
+  const raw = (configuracoes ?? {}) as Record<string, unknown>;
+  const n = num(raw, CONFIG_PERCENTUAL_BASE_RT_VENDA, { min: 0, max: 100 });
+  return n ?? PERCENTUAL_BASE_RT_VENDA_PADRAO;
+}
+
+/** Base monetária do RT: total do pedido × (% da venda / 100). */
+export function baseCalculoRtSobreVenda(
+  totalPedido: number,
+  percentualBaseRtVenda: number,
+): number {
+  const pct = Number.isFinite(percentualBaseRtVenda)
+    ? Math.min(100, Math.max(0, percentualBaseRtVenda))
+    : PERCENTUAL_BASE_RT_VENDA_PADRAO;
+  return (totalPedido * pct) / 100;
+}
+
 export function lerMargemPadraoGlobal(configuracoes: unknown): number | null {
   const raw = (configuracoes ?? {}) as Record<string, unknown>;
   return num(raw, CONFIG_MARGEM_PADRAO_GLOBAL, { min: 0.0001, max: 100 });
@@ -161,6 +186,7 @@ export function lerParametrosComerciais(configuracoes: unknown): ParametrosComer
     diasChecklistPendente: lerDiasChecklistPendente(configuracoes),
     rtPadraoParceiro: lerRtPadraoParceiro(configuracoes),
     baseRtComissao: lerBaseRtComissao(configuracoes),
+    percentualBaseRtVenda: lerPercentualBaseRtVenda(configuracoes),
     margemPadraoGlobal: lerMargemPadraoGlobal(configuracoes),
     validadeOrcamentoDias: lerValidadeOrcamentoDias(configuracoes),
     descontoMaximoPercentual: lerDescontoMaximoPercentual(configuracoes),
@@ -177,6 +203,7 @@ export function parametrosComerciaisPadrao(): ParametrosComerciais {
     diasChecklistPendente: DIAS_ALERTA_DASHBOARD_PADRAO,
     rtPadraoParceiro: RT_PADRAO_PARCEIRO,
     baseRtComissao: BaseRtComissao.TOTAL_PEDIDO,
+    percentualBaseRtVenda: PERCENTUAL_BASE_RT_VENDA_PADRAO,
     margemPadraoGlobal: null,
     validadeOrcamentoDias: null,
     descontoMaximoPercentual: null,
@@ -285,6 +312,7 @@ export const CHAVES_PARAMETROS_GRAVAVEIS = [
   CONFIG_DIAS_CHECKLIST_PENDENTE,
   CONFIG_RT_PADRAO_PARCEIRO,
   CONFIG_BASE_RT_COMISSAO,
+  CONFIG_PERCENTUAL_BASE_RT_VENDA,
   CONFIG_MARGEM_PADRAO_GLOBAL,
   CONFIG_VALIDADE_ORCAMENTO_DIAS,
   CONFIG_DESCONTO_MAXIMO_PERCENTUAL,

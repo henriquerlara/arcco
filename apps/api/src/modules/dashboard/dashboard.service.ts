@@ -249,14 +249,13 @@ export class DashboardService {
           where: { ...whereAgendaBase, vencimento: { lt: inicioHoje } },
         }),
         this.prisma.produto.count({
-          where: { empresaId, ativo: true, controlaEstoque: true, estoqueAtual: { lt: 0 } },
+          where: { empresaId, ativo: true, estoqueAtual: { lt: 0 } },
         }),
         this.prisma.produto
           .count({
             where: {
               empresaId,
               ativo: true,
-              controlaEstoque: true,
               estoqueAtual: { gte: 0 },
               // abaixo ou igual ao mínimo (e não negativo — já em aComprar)
             },
@@ -264,7 +263,7 @@ export class DashboardService {
           .then(async (ignored) => {
             void ignored;
             const prods = await this.prisma.produto.findMany({
-              where: { empresaId, ativo: true, controlaEstoque: true, estoqueAtual: { gte: 0 } },
+              where: { empresaId, ativo: true, estoqueAtual: { gte: 0 } },
               select: { estoqueAtual: true, estoqueMinimo: true },
             });
             return prods.filter((p) => p.estoqueAtual <= p.estoqueMinimo).length;
@@ -315,7 +314,7 @@ export class DashboardService {
         tipo: 'itens_a_comprar',
         quantidade: aComprar,
         titulo: `${aComprar} item(ns) a comprar`,
-        link: '/app/estoque?aba=lista-compra',
+        link: '/app/estoque?status=A_COMPRAR',
         gravidade: 'alerta' as const,
       },
       {

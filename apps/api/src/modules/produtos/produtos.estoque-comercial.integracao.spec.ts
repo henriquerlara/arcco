@@ -162,14 +162,14 @@ describe.skipIf(!ATIVO)('estoque no banco', () => {
     expect(porId[ids.ok]!.status).toBe(StatusEstoqueComercial.OK);
     expect(porId[ids.baixo]!.status).toBe(StatusEstoqueComercial.BAIXO);
     expect(porId[ids.comprar]!.status).toBe(StatusEstoqueComercial.A_COMPRAR);
-    expect(porId[ids.encomenda]!.status).toBe(StatusEstoqueComercial.SOB_ENCOMENDA);
+    expect(porId[ids.encomenda]!.status).toBe(StatusEstoqueComercial.BAIXO);
     // 10 * 1.05 * 1.10 * 1.6 = 18.48
     expect(porId[ids.ok]!.precoSugerido).toBe(18.48);
     const resumo = await produtos.resumoEstoque(empresaPrincipalId);
     expect(resumo.produtosCadastrados).toBe(4);
-    expect(resumo.abaixoMinimo).toBe(1);
+    expect(resumo.abaixoMinimo).toBe(2);
     expect(resumo.aComprar).toBe(1);
-    expect(resumo.sobEncomenda).toBe(1);
+    expect(resumo).not.toHaveProperty('sobEncomenda');
     const porEan = await produtos.listarEstoque(empresaPrincipalId, { busca: '7891000100103' });
     expect(porEan.some((p: { id: string }) => p.id === ids.ok)).toBe(true);
     const porFiscal = await produtos.listarEstoque(empresaPrincipalId, { busca: 'Spot fiscal' });

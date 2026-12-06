@@ -188,14 +188,20 @@ export class PedidosController {
     @EmpresaAtual() empresaId: string,
     @UsuarioAtual() usuario: UsuarioAutenticado,
     @Param('id') id: string,
-    @Body() corpo: { formaPagamento?: string },
+    @Body() corpo: { formaPagamento?: string; comissaoId?: string },
   ) {
     return this.permissoes.filtrar(
       usuario,
-      this.servico.marcarComissaoPaga(empresaId, id, {
-        id: usuario.id,
-        perfil: usuario.perfil,
-      }, corpo?.formaPagamento),
+      this.servico.marcarComissaoPaga(
+        empresaId,
+        id,
+        {
+          id: usuario.id,
+          perfil: usuario.perfil,
+        },
+        corpo?.formaPagamento,
+        corpo?.comissaoId,
+      ),
     );
   }
 }

@@ -39,7 +39,12 @@ export const GLOSSARIO = {
   rt: {
     titulo: 'RT (Repasse / comissão)',
     texto:
-      'Percentual de comissão do parceiro sobre a venda. No negócio pode ser diferente do RT padrão do cadastro do parceiro.',
+      'Percentual de comissão do parceiro. Incide sobre a fatia da venda definida na empresa (% da venda na base do RT), não necessariamente sobre 100% do pedido. No negócio pode diferir do RT padrão do parceiro.',
+  },
+  base_rt_venda: {
+    titulo: '% da venda na base do RT',
+    texto:
+      'Fatia do total do pedido usada como base do RT de todos os parceiros. Ex.: 92% — comissão = total × 0,92 × RT%.',
   },
   nfe: {
     titulo: 'NF-e',

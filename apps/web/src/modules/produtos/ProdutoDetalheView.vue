@@ -15,7 +15,6 @@ import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Textarea from '@/components/ui/Textarea.vue';
-import Switch from '@/components/ui/Switch.vue';
 import Select from '@/components/ui/Select.vue';
 import AjudaTermo from '@/components/ui/AjudaTermo.vue';
 import MensagemErro from '@/components/ui/MensagemErro.vue';
@@ -43,9 +42,7 @@ import {
 
 const rota = useRoute();
 const id = computed(() => String(rota.params.id));
-const voltarPara = computed(() =>
-  rota.query.de === 'estoque' ? '/app/estoque' : '/app/produtos',
-);
+const voltarPara = computed(() => '/app/estoque');
 const queryClient = useQueryClient();
 const auth = useAutenticacaoStore();
 const { notificarErro, sucesso } = useNotificacao();
@@ -80,7 +77,6 @@ const {
 const { data: movs, refetch: refetchMovs } = useQuery({
   queryKey: computed(() => ['produtos', 'movimentacoes', id.value]),
   queryFn: () => servicoProdutos.movimentacoes(id.value),
-  enabled: computed(() => Boolean(produto.value?.controlaEstoque)),
 });
 
 const { data: fornecedoresData } = useQuery({
@@ -90,29 +86,43 @@ const { data: fornecedoresData } = useQuery({
 });
 
 const movimentacoes = computed(() => movs.value ?? []);
-const opcoesFornecedor = computed(() => [
-  { valor: '', rotulo: 'Sem fornecedor' },
-  ...(fornecedoresData.value ?? []).map((f) => ({
-    valor: f.id,
-    rotulo: f.nomeCurto || f.nome,
-  })),
-]);
+type VinculoLocal = {
+  fornecedorId: string;
+  codigoFornecedor: string;
+  principal: boolean;
+};
+
+const opcoesFornecedorDisponiveis = computed(() => {
+  const usados = new Set(vinculos.value.map((v) => v.fornecedorId));
+  return (fornecedoresData.value ?? [])
+    .filter((f) => f.ativo !== false && !usados.has(f.id))
+    .map((f) => ({
+      valor: f.id,
+      rotulo: f.nomeCurto || f.nome,
+    }));
+});
 
 const form = reactive({
   sku: '',
   nome: '',
   descricao: '',
   unidade: 'un',
-  ncm: '',
   precoVenda: 0,
+  ipi: null as number | null,
   estoqueMinimo: 0,
-  controlaEstoque: true,
-  ativo: true,
 });
-const fornecedorIdEdit = ref('');
-const codigoFornecedorEdit = ref('');
+const vinculos = ref<VinculoLocal[]>([]);
+const novoFornecedorId = ref('');
+const novoCodigoFornecedor = ref('');
 const salvandoCadastro = ref(false);
 const salvandoFornecedor = ref(false);
+
+function rotuloFornecedor(id: string) {
+  const f = (fornecedoresData.value ?? []).find((x) => x.id === id);
+  if (f) return f.nomeCurto || f.nome;
+  const doProduto = produto.value?.fornecedores?.find((v) => v.fornecedorId === id)?.fornecedor;
+  return doProduto?.nomeCurto || doProduto?.nome || id;
+}
 
 watch(
   produto,
@@ -122,13 +132,28 @@ watch(
     form.nome = p.nome;
     form.descricao = p.descricao ?? '';
     form.unidade = p.unidade;
-    form.ncm = p.ncm ?? '';
     form.precoVenda = p.precoVenda;
+    form.ipi = p.ipi ?? null;
     form.estoqueMinimo = p.estoqueMinimo;
-    form.controlaEstoque = p.controlaEstoque;
-    form.ativo = p.ativo;
-    fornecedorIdEdit.value = p.fornecedorId ?? p.fornecedor?.id ?? '';
-    codigoFornecedorEdit.value = p.codigoFornecedor ?? '';
+    if (p.fornecedores?.length) {
+      vinculos.value = p.fornecedores.map((v) => ({
+        fornecedorId: v.fornecedorId,
+        codigoFornecedor: v.codigoFornecedor ?? '',
+        principal: Boolean(v.principal),
+      }));
+    } else if (p.fornecedorId) {
+      vinculos.value = [
+        {
+          fornecedorId: p.fornecedorId,
+          codigoFornecedor: p.codigoFornecedor ?? '',
+          principal: true,
+        },
+      ];
+    } else {
+      vinculos.value = [];
+    }
+    novoFornecedorId.value = '';
+    novoCodigoFornecedor.value = '';
   },
   { immediate: true },
 );
@@ -158,11 +183,9 @@ async function salvarCadastro() {
       nome: form.nome,
       descricao: form.descricao || null,
       unidade: form.unidade || 'un',
-      ncm: form.ncm.replace(/\D/g, '') || null,
       precoVenda: Number(form.precoVenda) || 0,
+      ipi: form.ipi == null || Number.isNaN(Number(form.ipi)) ? null : Number(form.ipi),
       estoqueMinimo: Number(form.estoqueMinimo) || 0,
-      controlaEstoque: form.controlaEstoque,
-      ativo: form.ativo,
     });
     sucesso('Produto atualizado.');
     await invalidarTudo();
@@ -173,15 +196,46 @@ async function salvarCadastro() {
   }
 }
 
-async function salvarFornecedor() {
+function marcarPrincipal(fornecedorId: string) {
+  vinculos.value = vinculos.value.map((v) => ({
+    ...v,
+    principal: v.fornecedorId === fornecedorId,
+  }));
+}
+
+function removerVinculo(fornecedorId: string) {
+  const rest = vinculos.value.filter((v) => v.fornecedorId !== fornecedorId);
+  if (rest.length && !rest.some((v) => v.principal)) rest[0]!.principal = true;
+  vinculos.value = rest;
+}
+
+function adicionarVinculo() {
+  if (!novoFornecedorId.value) return;
+  if (vinculos.value.some((v) => v.fornecedorId === novoFornecedorId.value)) return;
+  vinculos.value = [
+    ...vinculos.value,
+    {
+      fornecedorId: novoFornecedorId.value,
+      codigoFornecedor: novoCodigoFornecedor.value.trim(),
+      principal: vinculos.value.length === 0,
+    },
+  ];
+  novoFornecedorId.value = '';
+  novoCodigoFornecedor.value = '';
+}
+
+async function salvarFornecedores() {
   if (!podeEditar.value || salvandoFornecedor.value) return;
   salvandoFornecedor.value = true;
   try {
     await servicoProdutos.atualizar(id.value, {
-      fornecedorId: fornecedorIdEdit.value || null,
-      codigoFornecedor: codigoFornecedorEdit.value.trim() || null,
+      fornecedores: vinculos.value.map((v) => ({
+        fornecedorId: v.fornecedorId,
+        codigoFornecedor: v.codigoFornecedor.trim() || null,
+        principal: v.principal,
+      })),
     });
-    sucesso('Fornecedor do produto atualizado.');
+    sucesso('Fornecedores do produto atualizados.');
     await invalidarTudo();
   } catch (e) {
     notificarErro(e);
@@ -212,6 +266,8 @@ const modalEntrada = ref(false);
 const modalAjuste = ref(false);
 const qtdEntrada = ref(1);
 const obsEntrada = ref('');
+const custoEntrada = ref<number | null>(null);
+const custoReferenciaEntrada = ref<number | null>(null);
 const modoAjuste = ref<'final' | 'diferenca'>('final');
 const saldoContado = ref(0);
 const diferencaAjuste = ref(0);
@@ -220,6 +276,13 @@ const obsAjuste = ref('');
 const custoAjuste = ref<number | null>(null);
 const custoReferenciaAjuste = ref<number | null>(null);
 const salvandoMov = ref(false);
+const precisaRefEntrada = computed(
+  () =>
+    podeInformarCusto.value &&
+    custoEntrada.value != null &&
+    (produto.value?.estoqueAtual ?? 0) > 0 &&
+    produto.value?.custoMedio == null,
+);
 const saldoAnteriorAjuste = computed(() => produto.value?.estoqueAtual ?? 0);
 const saldoResultanteAjuste = computed(() => {
   if (modoAjuste.value === 'diferenca')
@@ -232,6 +295,8 @@ function abrirEntrada() {
   limparErros(errosEntrada);
   qtdEntrada.value = 1;
   obsEntrada.value = '';
+  custoEntrada.value = null;
+  custoReferenciaEntrada.value = null;
   modalEntrada.value = true;
 }
 function abrirAjuste() {
@@ -268,11 +333,18 @@ async function confirmarEntrada() {
   if (!validarEntrada()) return;
   salvandoMov.value = true;
   try {
-    await servicoProdutos.entrada(
-      id.value,
-      Number(qtdEntrada.value),
-      obsEntrada.value || undefined,
-    );
+    await servicoProdutos.entrada(id.value, {
+      quantidade: Number(qtdEntrada.value),
+      observacao: obsEntrada.value || undefined,
+      ...(podeInformarCusto.value && custoEntrada.value != null
+        ? {
+            precoUnitarioCusto: Number(custoEntrada.value),
+            ...(custoReferenciaEntrada.value != null
+              ? { custoReferenciaSaldo: Number(custoReferenciaEntrada.value) }
+              : {}),
+          }
+        : {}),
+    });
     sucesso('Entrada registrada.');
     modalEntrada.value = false;
     await invalidarTudo();
@@ -343,8 +415,6 @@ async function confirmarAjuste() {
       <Card class="p-5">
         <div class="mb-4 flex flex-wrap items-center gap-2">
           <h2 class="text-sm font-semibold text-texto">Dados do produto</h2>
-          <Badge v-if="!produto.ativo" variante="neutro">Inativo</Badge>
-          <Badge v-if="!produto.controlaEstoque" variante="contorno">Sem estoque</Badge>
         </div>
         <form class="grid gap-3 sm:grid-cols-2" @submit.prevent="salvarCadastro">
           <div class="space-y-1.5 sm:col-span-2">
@@ -363,13 +433,7 @@ async function confirmarAjuste() {
             <Input v-model="form.unidade" :disabled="!podeEditar" />
           </div>
           <div class="space-y-1.5">
-            <Label class="inline-flex items-center gap-1">
-              NCM <AjudaTermo termo="ncm" />
-            </Label>
-            <Input v-model="form.ncm" mascara="ncm" placeholder="0000.00.00" :disabled="!podeEditar" />
-          </div>
-          <div class="space-y-1.5">
-            <Label>Preço de venda</Label>
+            <Label>Preço de custo</Label>
             <Input
               :model-value="form.precoVenda"
               mascara="moeda"
@@ -378,13 +442,37 @@ async function confirmarAjuste() {
               @update:model-value="(v) => (form.precoVenda = parsearMoeda(String(v)) ?? 0)"
             />
           </div>
+          <div v-if="podeInformarCusto" class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1">
+              IPI% <AjudaTermo termo="ipi" />
+            </Label>
+            <Input
+              v-model.number="form.ipi"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              :disabled="!podeEditar"
+            />
+          </div>
+          <div v-if="podeInformarCusto" class="space-y-1.5">
+            <Label class="inline-flex items-center gap-1">
+              ST% do fornecedor principal <AjudaTermo termo="st" />
+            </Label>
+            <Input
+              :model-value="produto.fornecedor?.aliquotaSt ?? ''"
+              type="number"
+              disabled
+              placeholder="Cadastro do fornecedor"
+            />
+          </div>
           <div class="space-y-1.5">
             <Label>Estoque mínimo (alerta)</Label>
             <Input
               v-model.number="form.estoqueMinimo"
               type="number"
               min="0"
-              step="0.01"
+              step="1"
               :disabled="!podeEditar"
             />
           </div>
@@ -392,22 +480,13 @@ async function confirmarAjuste() {
             <Label>Descrição</Label>
             <Textarea v-model="form.descricao" :rows="2" :disabled="!podeEditar" />
           </div>
-          <div class="flex items-center gap-2">
-            <Switch v-model="form.controlaEstoque" :disabled="!podeEditar" />
-            <span class="text-sm">Controla estoque</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <Switch v-model="form.ativo" :disabled="!podeEditar" />
-            <span class="text-sm">Ativo</span>
-          </div>
           <div v-if="podeEditar" class="sm:col-span-2 flex justify-end pt-1">
             <Button type="submit" :carregando="salvandoCadastro">Salvar dados</Button>
           </div>
         </form>
       </Card>
 
-      <template v-if="produto.controlaEstoque">
-        <div class="grid gap-4 lg:grid-cols-3">
+      <div class="grid gap-4 lg:grid-cols-3">
           <Card class="p-5 lg:col-span-1">
             <p class="text-xs uppercase tracking-wide text-texto-secundario">Saldo atual</p>
             <p class="mt-2 text-3xl font-semibold text-texto">
@@ -428,13 +507,34 @@ async function confirmarAjuste() {
                 <dt class="text-texto-secundario">SKU</dt>
                 <dd>{{ produto.sku || '—' }}</dd>
               </div>
-              <div class="flex justify-between gap-2">
-                <dt class="text-texto-secundario">Preço</dt>
-                <dd>{{ formatarMoeda(produto.precoVenda) }}</dd>
+              <div v-if="podeInformarCusto" class="flex justify-between gap-2">
+                <dt class="text-texto-secundario">Últ. compra</dt>
+                <dd>{{ produto.ultimoPreco != null ? formatarMoeda(produto.ultimoPreco) : '—' }}</dd>
+              </div>
+              <div v-if="podeInformarCusto" class="flex justify-between gap-2">
+                <dt class="text-texto-secundario">Custo médio</dt>
+                <dd>{{ produto.custoMedio != null ? formatarMoeda(produto.custoMedio) : '—' }}</dd>
+              </div>
+              <div v-if="podeInformarCusto" class="flex justify-between gap-2">
+                <dt class="text-texto-secundario">Valor em estoque</dt>
+                <dd>
+                  {{ produto.valorEstoque != null ? formatarMoeda(produto.valorEstoque) : '—' }}
+                </dd>
               </div>
               <div class="flex justify-between gap-2">
-                <dt class="text-texto-secundario">Fornecedor</dt>
-                <dd>{{ produto.fornecedor?.nome || '—' }}</dd>
+                <dt class="text-texto-secundario">Fornecedores</dt>
+                <dd class="text-right">
+                  <template v-if="produto.fornecedores?.length">
+                    {{
+                      produto.fornecedores
+                        .map((v) => v.fornecedor?.nomeCurto || v.fornecedor?.nome || '—')
+                        .join(', ')
+                    }}
+                  </template>
+                  <template v-else>
+                    {{ produto.fornecedor?.nomeCurto || produto.fornecedor?.nome || '—' }}
+                  </template>
+                </dd>
               </div>
             </dl>
             <div v-if="podeEditar" class="mt-4 flex flex-wrap gap-2">
@@ -495,6 +595,19 @@ async function confirmarAjuste() {
                     >
                       {{ sinalQtd(m) }} {{ produto.unidade }}
                     </p>
+                    <p
+                      v-if="podeInformarCusto && m.precoUnitarioCusto != null"
+                      class="text-xs text-texto-secundario"
+                    >
+                      {{
+                        m.tipo === 'BAIXA' || (m.tipo === 'AJUSTE' && m.quantidade < 0)
+                          ? '−'
+                          : '+'
+                      }}{{ formatarMoeda(Math.abs(m.quantidade) * Number(m.precoUnitarioCusto)) }}
+                      <span class="text-texto-secundario/80">
+                        ({{ formatarMoeda(Number(m.precoUnitarioCusto)) }}/un)
+                      </span>
+                    </p>
                     <p class="text-xs text-texto-secundario">
                       Saldo {{ formatarNumero(m.saldoApos) }}
                     </p>
@@ -504,34 +617,89 @@ async function confirmarAjuste() {
             </CardContent>
           </Card>
         </div>
-      </template>
-      <p v-else class="rounded-md border border-borda/80 bg-marfim/40 px-4 py-3 text-sm text-texto-secundario">
-        Este item não controla estoque. Ative “Controla estoque” nos dados acima para operar saldo e
-        movimentações.
-      </p>
 
       <Card v-if="podeEditar" class="p-5">
         <CardHeader class="px-0 pt-0">
-          <CardTitle>Fornecedor</CardTitle>
+          <CardTitle>Fornecedores</CardTitle>
         </CardHeader>
         <CardContent class="space-y-3 px-0 pb-0">
           <p class="text-sm text-texto-secundario">
-            Sem fornecedor, o ST% no orçamento fica 0 e o item cai em “Sem fornecedor” na lista de
-            compra.
+            Um produto pode ter vários fornecedores. O principal agrupa na lista de compra.
           </p>
-          <div class="grid gap-3 sm:grid-cols-2">
+          <div v-if="vinculos.length" class="overflow-x-auto rounded-md border border-borda">
+            <table class="w-full min-w-[520px] text-left text-sm">
+              <thead class="border-b border-borda bg-marfim/60 text-xs uppercase text-texto-secundario">
+                <tr>
+                  <th class="px-3 py-2 font-medium">Fornecedor</th>
+                  <th class="px-3 py-2 font-medium">Código</th>
+                  <th class="px-3 py-2 font-medium">Principal</th>
+                  <th class="px-3 py-2 font-medium text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="v in vinculos"
+                  :key="v.fornecedorId"
+                  class="border-b border-borda/60 last:border-0"
+                >
+                  <td class="px-3 py-2 font-medium">{{ rotuloFornecedor(v.fornecedorId) }}</td>
+                  <td class="px-3 py-2">
+                    <Input v-model="v.codigoFornecedor" placeholder="SKU / código do emitente" />
+                  </td>
+                  <td class="px-3 py-2">
+                    <label class="inline-flex items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="fornecedor-principal"
+                        :checked="v.principal"
+                        @change="marcarPrincipal(v.fornecedorId)"
+                      />
+                      Principal
+                    </label>
+                  </td>
+                  <td class="px-3 py-2 text-right">
+                    <Button
+                      tamanho="sm"
+                      variante="secundario"
+                      type="button"
+                      @click="removerVinculo(v.fornecedorId)"
+                    >
+                      Remover
+                    </Button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="text-sm text-texto-secundario">Nenhum fornecedor vinculado.</p>
+          <div class="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
             <div class="space-y-1.5">
-              <Label>Fornecedor</Label>
-              <Select v-model="fornecedorIdEdit" :opcoes="opcoesFornecedor" />
+              <Label>Adicionar fornecedor</Label>
+              <Select
+                v-model="novoFornecedorId"
+                :opcoes="
+                  opcoesFornecedorDisponiveis.length
+                    ? opcoesFornecedorDisponiveis
+                    : [{ valor: '', rotulo: 'Nenhum disponível' }]
+                "
+              />
             </div>
             <div class="space-y-1.5">
               <Label>Código no fornecedor</Label>
-              <Input v-model="codigoFornecedorEdit" placeholder="SKU / código do emitente" />
+              <Input v-model="novoCodigoFornecedor" placeholder="Opcional" />
             </div>
+            <Button
+              type="button"
+              variante="secundario"
+              :disabled="!novoFornecedorId"
+              @click="adicionarVinculo"
+            >
+              Adicionar
+            </Button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <Button tamanho="sm" :carregando="salvandoFornecedor" @click="salvarFornecedor">
-              Salvar vínculo
+            <Button tamanho="sm" :carregando="salvandoFornecedor" @click="salvarFornecedores">
+              Salvar fornecedores
             </Button>
             <RouterLink
               to="/app/fornecedores"
@@ -551,12 +719,35 @@ async function confirmarAjuste() {
           <Input
             v-model.number="qtdEntrada"
             type="number"
-            min="0.01"
-            step="0.01"
+            min="1"
+            step="1"
             :invalido="!!errosEntrada.quantidade"
           />
           <MensagemErro :mensagem="errosEntrada.quantidade" />
         </div>
+        <template v-if="podeInformarCusto">
+          <div class="space-y-1.5">
+            <Label>Custo unitário de compra</Label>
+            <Input
+              :model-value="custoEntrada ?? ''"
+              mascara="moeda"
+              placeholder="0,00"
+              @update:model-value="(v) => (custoEntrada = parsearMoeda(String(v)))"
+            />
+            <p class="text-xs text-texto-secundario">
+              Atualiza o custo médio ponderado pela quantidade (não por pedido).
+            </p>
+          </div>
+          <div v-if="precisaRefEntrada" class="space-y-1.5">
+            <Label>Custo de referência do saldo atual</Label>
+            <Input
+              :model-value="custoReferenciaEntrada ?? ''"
+              mascara="moeda"
+              placeholder="0,00"
+              @update:model-value="(v) => (custoReferenciaEntrada = parsearMoeda(String(v)))"
+            />
+          </div>
+        </template>
         <div class="space-y-1.5">
           <Label>Observação</Label>
           <Textarea v-model="obsEntrada" :rows="2" />
@@ -605,7 +796,7 @@ async function confirmarAjuste() {
           <Input
             v-model.number="saldoContado"
             type="number"
-            step="0.01"
+            step="1"
             :invalido="!!errosAjuste.saldoContado"
           />
           <MensagemErro :mensagem="errosAjuste.saldoContado" />
@@ -615,7 +806,7 @@ async function confirmarAjuste() {
           <Input
             v-model.number="diferencaAjuste"
             type="number"
-            step="0.01"
+            step="1"
             :invalido="!!errosAjuste.diferenca"
           />
           <MensagemErro :mensagem="errosAjuste.diferenca" />

@@ -174,6 +174,7 @@ async function preparar(
         diasOrcamentoSemMovimentacao: 7,
         diasChecklistPendente: 7,
         rtPadraoParceiro: 10,
+        percentualBaseRtVenda: 100,
         baseRtComissao: 'TOTAL_PEDIDO',
         modelosPagamentoHabilitados: ['PIX_AVISTA'],
         motivosPerda: [{ codigo: 'PRECO', rotulo: 'Preço', exigeDescricao: false }],

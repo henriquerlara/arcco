@@ -61,6 +61,8 @@ export type ParametrosComerciaisResposta = {
   diasChecklistPendente: number;
   rtPadraoParceiro: number;
   baseRtComissao: 'TOTAL_PEDIDO';
+  /** % da venda sobre a qual o RT é calculado (padrão da empresa). */
+  percentualBaseRtVenda: number;
   margemPadraoGlobal: number | null;
   validadeOrcamentoDias: number | null;
   descontoMaximoPercentual: number | null;
@@ -102,6 +104,7 @@ export type AtualizarParametrosComerciaisDto = {
   diasChecklistPendente?: number;
   rtPadraoParceiro?: number;
   baseRtComissao?: 'TOTAL_PEDIDO';
+  percentualBaseRtVenda?: number;
   margemPadraoGlobal?: number | null;
   validadeOrcamentoDias?: number | null;
   descontoMaximoPercentual?: number | null;

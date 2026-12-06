@@ -74,7 +74,7 @@ test('proprietário vê só módulos ligados, e URL direta não carrega telas de
   await page.goto('/app/dashboard');
   for (const nome of ['Visão geral', 'Negócios', 'Clientes', 'Configurações'])
     await expect(page.getByRole('link', { name: nome, exact: true })).toBeVisible();
-  for (const nome of ['Fiscal', 'Produtos', 'Estoque', 'Fornecedores', 'Parceiros', 'Agenda'])
+  for (const nome of ['Fiscal', 'Estoque', 'Fornecedores', 'Parceiros', 'Agenda'])
     await expect(page.getByRole('link', { name: nome, exact: true })).toHaveCount(0);
   for (const path of [
     'fiscal',
@@ -109,9 +109,11 @@ test('módulo ligado também exige a permissão da aba do funcionário', async (
   });
   await page.goto('/app/dashboard');
   await expect(page.getByRole('link', { name: 'Negócios', exact: true })).toBeVisible();
-  for (const nome of ['Clientes', 'Produtos', 'Fiscal'])
+  for (const nome of ['Clientes', 'Estoque', 'Fiscal'])
     await expect(page.getByRole('link', { name: nome, exact: true })).toHaveCount(0);
   await page.goto('/app/produtos');
+  await expect(page).toHaveURL(/\/app\/dashboard$/);
+  await page.goto('/app/estoque');
   await expect(page).toHaveURL(/\/app\/dashboard$/);
 });
 test('gestor distribui permissões sem grupos de módulos desligados nem switches da plataforma', async ({

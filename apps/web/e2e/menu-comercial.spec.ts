@@ -84,15 +84,13 @@ test.describe('menu comercial unificado', () => {
     await expect(item(page, 'Fiscal')).toHaveCount(0);
   });
 
-  test('estoque mostra consultas e o acesso aos fornecedores', async ({ page }) => {
+  test('estoque mostra catálogo e movimentações', async ({ page }) => {
     await entrar(page, EMAIL);
     await page.goto('/app/estoque');
-    await expect(page.getByRole('button', { name: 'Produtos e saldo' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Catálogo e saldo' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Movimentações' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Fornecedores' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Lista de compra' })).toBeVisible();
-    await page.getByRole('button', { name: 'Fornecedores', exact: true }).click();
-    await expect(page.getByRole('link', { name: 'Ir para Fornecedores' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fornecedores' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Lista de compra' })).toHaveCount(0);
   });
 
   test('menu é o mesmo em empresas diferentes', async ({ browser }) => {

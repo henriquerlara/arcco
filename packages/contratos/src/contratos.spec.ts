@@ -13,6 +13,8 @@ import {
   configuracoesPublicasEmpresa,
   StatusEstoqueComercial,
   statusEstoqueComercial,
+  valorEstoqueTotal,
+  valorMovimentacaoCusto,
   configuracoesEmpresaSchema,
   itensNavegacaoComercial,
   PermissaoComercial,
@@ -102,7 +104,7 @@ describe('contratos', () => {
   it('status de estoque COMERCIAL e preco sugerido sem inventar margem', () => {
     expect(
       statusEstoqueComercial({ controlaEstoque: false, estoqueAtual: -5, estoqueMinimo: 1 }),
-    ).toBe(StatusEstoqueComercial.SOB_ENCOMENDA);
+    ).toBe(StatusEstoqueComercial.A_COMPRAR);
     expect(
       statusEstoqueComercial({ controlaEstoque: true, estoqueAtual: -1, estoqueMinimo: 0 }),
     ).toBe(StatusEstoqueComercial.A_COMPRAR);
@@ -122,6 +124,11 @@ describe('contratos', () => {
     ).toBe(207.68);
     expect(calcularPrecoSugerido({ ultimoPreco: 100, margem: null })).toBeNull();
     expect(calcularPrecoSugerido({ ultimoPreco: null, margem: 1.6 })).toBeNull();
+    expect(valorEstoqueTotal(202, 50.495)).toBe(10199.99);
+    expect(valorEstoqueTotal(0, 50)).toBe(0);
+    expect(valorEstoqueTotal(-3, 50)).toBe(0);
+    expect(valorEstoqueTotal(10, null)).toBeNull();
+    expect(valorMovimentacaoCusto(2, 50.495)).toBe(100.99);
   });
   it('valida CPF/CNPJ no contato e exige ST% no fornecedor', () => {
     expect(cpfValido('529.982.247-25')).toBe(true);
@@ -136,6 +143,19 @@ describe('contratos', () => {
         documento: '52998224725',
       }).success,
     ).toBe(true);
+    expect(
+      criarContatoSchema.safeParse({
+        nome: 'Cliente sem telefone',
+        natureza: 'PF',
+      }).success,
+    ).toBe(true);
+    expect(
+      criarContatoSchema.safeParse({
+        nome: 'Cliente telefone curto',
+        telefone: '123',
+        natureza: 'PF',
+      }).success,
+    ).toBe(false);
     expect(
       criarContatoSchema.safeParse({
         nome: 'Cliente',
@@ -204,7 +224,6 @@ describe('navegação comercial', () => {
       'Agenda',
       'Clientes',
       'Parceiros',
-      'Produtos',
       'Estoque',
       'Fornecedores',
       'Fiscal',
@@ -219,7 +238,6 @@ describe('navegação comercial', () => {
       'Agenda',
       'Clientes',
       'Parceiros',
-      'Produtos',
       'Estoque',
       'Fornecedores',
       'Fiscal',
@@ -231,7 +249,6 @@ describe('navegação comercial', () => {
       '/app/agenda',
       '/app/clientes',
       '/app/parceiros',
-      '/app/produtos',
       '/app/estoque',
       '/app/fornecedores',
       '/app/fiscal',
@@ -266,10 +283,10 @@ describe('navegação comercial', () => {
       podeCatalogo: false,
       podeConfigurar: false,
     }).map((item) => item.id);
-    expect(vendedor).toContain('produtos');
     expect(vendedor).toContain('estoque');
     expect(vendedor).toContain('fornecedores');
     expect(vendedor).toContain('fiscal');
+    expect(vendedor).not.toContain('produtos');
     expect(vendedor).not.toContain('configuracoes');
     expect(atendente).not.toContain('produtos');
     expect(atendente).not.toContain('estoque');

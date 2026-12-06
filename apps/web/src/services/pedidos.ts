@@ -28,12 +28,15 @@ export type PreviewConversao = {
     status: string;
     total: number;
   }>;
+  /** % da venda usada como base do RT (parâmetro da empresa; só leitura). */
+  percentualBaseRtVenda?: number;
   comissoes?: Array<{
     parceiroId: string;
     rtPercentual: number;
     baseCalculo: number;
     valorComissao: number;
     baseOrigem: string;
+    percentualBaseRtVenda?: number;
   }>;
   /** Compat: primeira comissão. */
   comissao: {
@@ -42,6 +45,7 @@ export type PreviewConversao = {
     baseCalculo: number;
     valorComissao: number;
     baseOrigem: string;
+    percentualBaseRtVenda?: number;
   } | null;
   avisosEstoqueNegativo: Array<{ produtoId: string; nome: string; saldoPrevisto: number }>;
 };
@@ -178,8 +182,13 @@ export const servicoPedidos = {
       await http.patch(`/pedidos/${pedidoId}/checklist/${itemId}`, { concluido }),
     );
   },
-  async marcarComissaoPaga(pedidoId: string): Promise<Pedido> {
-    return desembrulhar<Pedido>(await http.post(`/pedidos/${pedidoId}/comissao/pagar`, {}));
+  async marcarComissaoPaga(
+    pedidoId: string,
+    opts: { formaPagamento?: string; comissaoId?: string } = {},
+  ): Promise<Pedido> {
+    return desembrulhar<Pedido>(
+      await http.post(`/pedidos/${pedidoId}/comissao/pagar`, opts),
+    );
   },
   async marcarPagamentoRecebido(
     pedidoId: string,

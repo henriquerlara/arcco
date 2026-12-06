@@ -116,8 +116,7 @@ const rotas: RouteRecordRaw[] = [
       {
         path: 'produtos',
         name: 'produtos',
-        component: () => import('@/modules/produtos/ProdutosView.vue'),
-        meta: { titulo: 'Produtos' },
+        redirect: { name: 'estoque' },
       },
       {
         path: 'produtos/:id',
@@ -181,7 +180,7 @@ const rotas: RouteRecordRaw[] = [
       },
       {
         path: 'configuracoes/produtos',
-        redirect: { name: 'produtos' },
+        redirect: { name: 'estoque' },
       },
       {
         path: 'configuracoes/equipe',

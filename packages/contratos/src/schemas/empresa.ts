@@ -47,6 +47,8 @@ export const configuracoesEmpresaSchema = z
     diasChecklistPendente: z.number().int().min(1).max(90).optional(),
     rtPadraoParceiro: z.number().min(0).max(100).optional(),
     baseRtComissao: z.literal('TOTAL_PEDIDO').optional(),
+    /** % da venda usada como base do RT (padrão da empresa para todos os parceiros). */
+    percentualBaseRtVenda: z.number().min(0).max(100).optional(),
     margemPadraoGlobal: z.number().positive().max(100).nullable().optional(),
     validadeOrcamentoDias: z.number().int().min(1).max(365).nullable().optional(),
     /** Sem default: null/ausente = desconto bloqueado sem VER_CUSTOS. */

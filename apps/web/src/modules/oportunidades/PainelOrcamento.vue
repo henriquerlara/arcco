@@ -36,6 +36,7 @@ import { rotuloStatusOrcamento } from '@/composables/rotulos';
 import type { Orcamento, Produto } from '@/types';
 import {
   servicoArquivos,
+  servicoEmpresa,
   servicoFornecedores,
   servicoOrcamentos,
   servicoProdutos,
@@ -49,14 +50,33 @@ const props = defineProps<{
   oportunidadeId: string;
   codigoPedido: string;
   podeEnviar: boolean;
+  /** RTs do negócio — só leitura no orçamento; base % vem da empresa. */
+  parceirosRt?: Array<{ nome: string; rt: number | null }>;
 }>();
 const emit = defineEmits<{
   (e: 'atualizado'): void;
 }>();
 const auth = useAutenticacaoStore();
 const podeVerCustos = computed(() => auth.temPermissaoComercial(PermissaoComercial.VER_CUSTOS));
+const podeVerComissoes = computed(() =>
+  auth.temPermissaoComercial(PermissaoComercial.VER_COMISSOES),
+);
 const podeConverterPedido = computed(() =>
   auth.temPermissaoComercial(PermissaoComercial.CONVERTER_PEDIDO),
+);
+const rtsVisiveis = computed(() =>
+  (props.parceirosRt ?? []).filter((p) => p.rt != null && Number(p.rt) > 0),
+);
+const { data: parametrosComerciais } = useQuery({
+  queryKey: ['parametros-comerciais'],
+  queryFn: () => servicoEmpresa.parametrosComerciais(),
+  enabled: computed(
+    () => auth.temModulo('parceiros') && podeVerComissoes.value && rtsVisiveis.value.length > 0,
+  ),
+  staleTime: 60_000,
+});
+const percentualBaseRtVenda = computed(
+  () => parametrosComerciais.value?.percentualBaseRtVenda ?? 100,
 );
 const STATUS_CONVERSIVEIS = new Set(['RASCUNHO', 'ENVIADO', 'ACEITO']);
 const conversaoAberta = ref(false);
@@ -182,7 +202,7 @@ const avisos = computed(() => {
     .filter((l) => l.produtoId)
     .map((l) => {
       const p = mapa.get(l.produtoId);
-      if (!p || !p.controlaEstoque) return null;
+      if (!p) return null;
       if (l.quantidade <= p.estoqueAtual) return null;
       return {
         nome: p.nome,
@@ -222,6 +242,11 @@ function recalcularLinha(linha: LinhaEditor) {
 function temCustoNumerico(valor: number | null | undefined): boolean {
   return valor != null && Number.isFinite(valor) && valor > 0;
 }
+/** Preço de custo do cadastro do produto (campo da ficha). */
+function precoCustoCadastro(p: { precoVenda?: number | null } | null | undefined): number | null {
+  if (!p || !temCustoNumerico(p.precoVenda) || !(p.precoVenda! > 0)) return null;
+  return Number(p.precoVenda);
+}
 /** Só oferece bases que o produto realmente tem. */
 function opcoesBaseCusto(produtoId: string) {
   const p = produtoPorId(produtoId);
@@ -232,7 +257,7 @@ function opcoesBaseCusto(produtoId: string) {
   if (temCustoNumerico(p?.ultimoPreco)) {
     opcoes.push({
       valor: 'ULTIMO_PRECO',
-      rotulo: `Último preço (${formatarMoeda(p!.ultimoPreco!)})`,
+      rotulo: `Últ. compra (${formatarMoeda(p!.ultimoPreco!)})`,
     });
   }
   if (temCustoNumerico(p?.custoMedio)) {
@@ -241,7 +266,11 @@ function opcoesBaseCusto(produtoId: string) {
       rotulo: `Custo médio (${formatarMoeda(p!.custoMedio!)})`,
     });
   }
-  opcoes.push({ valor: 'INFORMADO', rotulo: 'Informar na mão' });
+  const custoFicha = precoCustoCadastro(p);
+  opcoes.push({
+    valor: 'INFORMADO',
+    rotulo: custoFicha != null ? `Preço de custo (${formatarMoeda(custoFicha)})` : 'Informar na mão',
+  });
   return opcoes;
 }
 function garantirBaseDisponivel(linha: LinhaEditor) {
@@ -276,26 +305,43 @@ function margemEfetivaLinha(linha: LinhaEditor): number | null {
     stPercentual: linha.stPercentual,
   });
 }
+function stDoCadastro(produtoId?: string, fornecedorId?: string): number {
+  if (fornecedorId) {
+    const f = (fornecedores.value ?? []).find((x) => x.id === fornecedorId);
+    if (f?.aliquotaSt != null) return Number(f.aliquotaSt);
+  }
+  if (produtoId) {
+    const p = produtoPorId(produtoId);
+    if (p?.fornecedor?.aliquotaSt != null) return Number(p.fornecedor.aliquotaSt);
+    const principal = p?.fornecedores?.find((v) => v.principal)?.fornecedor;
+    if (principal && 'aliquotaSt' in principal && principal.aliquotaSt != null) {
+      return Number(principal.aliquotaSt);
+    }
+  }
+  return 0;
+}
 function aoEscolherProduto(idx: number, produtoId: string) {
   const p = produtoPorId(produtoId);
   if (!p) return;
   const qtd = linhas.value[idx]?.quantidade || 1;
-  const ultimo = p.ultimoPreco ?? null;
-  const medio = p.custoMedio ?? null;
+  const ultimo = temCustoNumerico(p.ultimoPreco) ? Number(p.ultimoPreco) : null;
+  const medio = temCustoNumerico(p.custoMedio) ? Number(p.custoMedio) : null;
+  const custoFicha = precoCustoCadastro(p);
   const base: BaseCustoItemOrcamento =
     ultimo != null ? 'ULTIMO_PRECO' : medio != null ? 'CUSTO_MEDIO' : 'INFORMADO';
-  const custoBase = base === 'ULTIMO_PRECO' ? ultimo : base === 'CUSTO_MEDIO' ? medio : null;
+  const custoBase =
+    base === 'ULTIMO_PRECO' ? ultimo : base === 'CUSTO_MEDIO' ? medio : custoFicha;
   const linha: LinhaEditor = {
     modo: 'CATALOGO',
     produtoId: p.id,
     nome: p.descricaoComercial || p.nome,
     unidade: p.unidade,
     quantidade: qtd,
-    precoUnitario: p.precoSugerido ?? p.precoVenda,
+    precoUnitario: p.precoSugerido ?? 0,
     baseCusto: base,
     custoBase,
     ipiPercentual: p.ipi ?? 0,
-    stPercentual: p.fornecedor?.aliquotaSt ?? 0,
+    stPercentual: stDoCadastro(p.id, p.fornecedorId ?? undefined),
     margem: p.margem ?? null,
     precoManual: false,
     codigoInterno: p.codigoInterno ?? null,
@@ -311,9 +357,9 @@ function aoEscolherFornecedor(idx: number, fornecedorId: string) {
   const linha = linhas.value[idx];
   if (!linha) return;
   linha.fornecedorId = fornecedorId;
-  const f = (fornecedores.value ?? []).find((x) => x.id === fornecedorId);
-  if (f && linha.modo === 'NOVO') {
-    linha.stPercentual = f.aliquotaSt ?? 0;
+  // Só preenche ST inicial do cadastro; não grava de volta no fornecedor.
+  if (linha.modo === 'NOVO') {
+    linha.stPercentual = stDoCadastro(undefined, fornecedorId);
     recalcularLinha(linha);
   }
 }
@@ -329,6 +375,7 @@ function aoMudarBase(idx: number, base: BaseCustoItemOrcamento) {
   const p = produtoPorId(linha.produtoId);
   if (base === 'ULTIMO_PRECO') linha.custoBase = p?.ultimoPreco ?? null;
   else if (base === 'CUSTO_MEDIO') linha.custoBase = p?.custoMedio ?? null;
+  else linha.custoBase = precoCustoCadastro(p);
   linha.precoManual = false;
   recalcularLinha(linha);
 }
@@ -588,6 +635,27 @@ watch(
         — use Duplicar para uma nova versão.
       </p>
 
+      <div
+        v-if="auth.temModulo('parceiros') && podeVerComissoes && rtsVisiveis.length"
+        class="rounded-md border border-borda bg-superficie/60 px-3 py-2 text-sm"
+      >
+        <p class="font-medium text-texto">
+          RT
+          <AjudaTermo termo="rt" />
+          · base
+          <AjudaTermo termo="base_rt_venda" />
+          {{ percentualBaseRtVenda }}% da venda
+        </p>
+        <ul class="mt-1 space-y-0.5 text-xs text-texto-secundario">
+          <li v-for="p in rtsVisiveis" :key="p.nome">
+            {{ p.nome }}: RT {{ p.rt }}% sobre {{ percentualBaseRtVenda }}% do total do orçamento
+          </li>
+        </ul>
+        <p class="mt-1 text-xs text-texto-secundario">
+          Essa base é da empresa e não se altera neste orçamento.
+        </p>
+      </div>
+
       <div v-for="o in lista" :key="o.id" class="rounded-md border border-borda p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="min-w-0">
@@ -725,7 +793,7 @@ watch(
           </div>
           <div class="sm:col-span-2 space-y-1">
             <Label>Qtd</Label>
-            <Input v-model.number="linha.quantidade" type="number" min="0.01" step="0.01" />
+            <Input v-model.number="linha.quantidade" type="number" min="1" step="1" />
           </div>
         </div>
 
@@ -869,10 +937,14 @@ watch(
               </div>
             </div>
 
+            <p class="text-xs text-texto-secundario">
+              IPI vem do produto; ST do fornecedor. Alterar aqui vale só nesta venda — não muda o
+              cadastro.
+            </p>
             <div class="grid gap-3 sm:grid-cols-3 text-sm">
               <div class="space-y-1">
                 <Label class="inline-flex items-center gap-1">
-                  IPI%
+                  IPI% (desta venda)
                   <AjudaTermo termo="ipi" />
                 </Label>
                 <Input
@@ -890,7 +962,7 @@ watch(
               </div>
               <div class="space-y-1">
                 <Label class="inline-flex items-center gap-1">
-                  ST%
+                  ST% (desta venda)
                   <AjudaTermo termo="st" />
                 </Label>
                 <Input
